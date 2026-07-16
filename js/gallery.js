@@ -237,10 +237,22 @@ async function initTurnstile() {
       startGallery();
       return;
     }
+
+    // Check if user was verified within the last 24 hours
+    const lastVerified = localStorage.getItem('penta_turnstile_verified');
+    const now = Date.now();
+    if (lastVerified && (now - parseInt(lastVerified, 10) < 24 * 60 * 60 * 1000)) {
+      startGallery();
+      return;
+    }
+
     window._turnstileReady = () => {
       turnstile.render('#turnstile-widget', {
         sitekey: siteKey,
-        callback: startGallery
+        callback: () => {
+          localStorage.setItem('penta_turnstile_verified', Date.now());
+          startGallery();
+        }
       });
     };
     const s = document.createElement('script');

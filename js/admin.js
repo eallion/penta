@@ -19,6 +19,7 @@ function showAdmin() {
   loadPentas();
   loadStats();
   loadCosConfig();
+  loadTurnstileConfig();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -102,6 +103,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('saveCosBtn').addEventListener('click', saveCosConfig);
   document.getElementById('testCosBtn').addEventListener('click', testCosConnection);
   document.getElementById('changePasswordBtn').addEventListener('click', changePassword);
+  document.getElementById('saveTurnstileBtn').addEventListener('click', saveTurnstileConfig);
 });
 
 async function loadPentas() {
@@ -380,6 +382,48 @@ async function changePassword() {
     alert('Password changed successfully');
     document.getElementById('currentPassword').value = '';
     document.getElementById('newPassword').value = '';
+  } catch (err) {
+    alert('Error: ' + err.message);
+  }
+}
+
+async function loadTurnstileConfig() {
+  const statusEl = document.getElementById('turnstileStatus');
+  try {
+    const res = await fetch(`${API}/config/turnstile`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    const data = await res.json();
+    if (data.config) {
+      statusEl.className = 'status ok';
+      statusEl.textContent = data.config.enabled ? 'Turnstile enabled' : 'Turnstile disabled';
+      document.getElementById('turnstileEnabled').checked = data.config.enabled;
+      document.getElementById('turnstileSiteKey').value = data.config.siteKey || '';
+    } else {
+      statusEl.className = 'status warn';
+      statusEl.textContent = 'Turnstile not configured (defaults to environment settings)';
+    }
+  } catch (err) {
+    statusEl.className = 'status warn';
+    statusEl.textContent = 'Failed to load Turnstile config: ' + err.message;
+  }
+}
+
+async function saveTurnstileConfig() {
+  const data = {
+    enabled: document.getElementById('turnstileEnabled').checked,
+    siteKey: document.getElementById('turnstileSiteKey').value.trim()
+  };
+
+  try {
+    const res = await fetch(`${API}/config/turnstile`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify(data)
+    });
+    if (!res.ok) throw new Error('Save failed');
+    alert('Turnstile config saved');
+    loadTurnstileConfig();
   } catch (err) {
     alert('Error: ' + err.message);
   }
