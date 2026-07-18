@@ -218,6 +218,11 @@ function hideOverlay() {
   if (el) el.classList.add('hidden');
 }
 
+function showOverlay() {
+  const el = document.getElementById('turnstile-overlay');
+  if (el) el.classList.remove('hidden');
+}
+
 function showError(msg) {
   const widget = document.getElementById('turnstile-widget');
   if (widget) widget.innerHTML = `<div class="turnstile-error">${msg}</div><button class="turnstile-retry" onclick="location.reload()">Retry</button>`;
@@ -245,6 +250,9 @@ async function initTurnstile() {
       startGallery();
       return;
     }
+
+    // Show the overlay only when verification is actually needed
+    showOverlay();
 
     window._turnstileReady = () => {
       turnstile.render('#turnstile-widget', {
