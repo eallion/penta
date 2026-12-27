@@ -10,6 +10,7 @@ import { MemoryDb } from './mock-pg.mjs';
 import { MemoryBlob } from './mock-blob.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+const publicRoot = path.join(root, 'public');
 const port = Number(process.env.PORT || 8097);
 const fixturesDir = new URL('./fixtures/', import.meta.url);
 const fixture = (name) => JSON.parse(fs.readFileSync(new URL(`${name}.json`, fixturesDir), 'utf8'));
@@ -90,10 +91,10 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  let filePath = path.join(root, decodeURIComponent(url.pathname));
-  if (url.pathname === '/') filePath = path.join(root, 'index.html');
-  if (url.pathname === '/admin/' || url.pathname === '/admin') filePath = path.join(root, 'admin/index.html');
-  if (!filePath.startsWith(root)) {
+  let filePath = path.join(publicRoot, decodeURIComponent(url.pathname));
+  if (url.pathname === '/') filePath = path.join(publicRoot, 'index.html');
+  if (url.pathname === '/admin/' || url.pathname === '/admin') filePath = path.join(publicRoot, 'admin/index.html');
+  if (!filePath.startsWith(publicRoot)) {
     res.writeHead(403);
     res.end('forbidden');
     return;

@@ -30,16 +30,17 @@ Browser
 
 ```
 /
-├── index.html                    # 画廊首页
-├── admin/index.html              # 管理后台
-├── css/
-│   ├── style.css                 # 画廊样式（暗色主题、Grid、灯箱）
-│   └── admin.css                 # 后台样式
-├── js/
-│   ├── media.js                  # 图片 URL / srcset / 日期格式化
-│   ├── gallery.js                # 画廊（Alpine、无限滚动、筛选、灯箱）
-│   ├── admin.js                  # 后台（登录、CRUD、上传、可见性、设置）
-│   └── vendor/                   # Alpine.js、Alpine Intersect、PhotoSwipe
+├── public/                       # 静态资源（EdgeOne Makers 静态资源目录）
+│   ├── index.html                # 画廊首页
+│   ├── admin/index.html          # 管理后台
+│   ├── css/
+│   │   ├── style.css             # 画廊样式（暗色主题、Grid、灯箱）
+│   │   └── admin.css             # 后台样式
+│   └── js/
+│       ├── media.js              # 图片 URL / srcset / 日期格式化
+│       ├── gallery.js            # 画廊（Alpine、无限滚动、筛选、灯箱）
+│       ├── admin.js              # 后台（登录、CRUD、上传、可见性、设置）
+│       └── vendor/               # Alpine.js、Alpine Intersect、PhotoSwipe
 ├── cloud-functions/
 │   ├── api/[[default]].js        # /api/* 入口（Hono 框架模式）
 │   └── img/[[default]].js        # /img/* 入口（onRequest 处理器）
