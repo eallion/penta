@@ -1,7 +1,12 @@
 # Tencent Cloud EdgeOne
 .env
+.env.*
 .edgeone/*
 .tef_dist/*
 data/
 docs/
 screenshot/
+
+# Dependencies and local test artifacts
+node_modules/
+*.log

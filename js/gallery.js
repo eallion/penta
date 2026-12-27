@@ -1,281 +1,299 @@
-const API_BASE = '/api';
-const AVATAR_BASE = 'https://game.gtimg.cn/images/lol/act/img/champion';
+let pswpLightboxClass;
 
-const gallery = document.getElementById('gallery');
-const statsEl = document.getElementById('stats');
-const lightbox = document.getElementById('lightbox');
-const lightboxImg = document.getElementById('lightboxImg');
-const lightboxInfo = document.getElementById('lightboxInfo');
-const sentinel = document.getElementById('sentinel');
-
-const filterYear = document.getElementById('filterYear');
-const filterChampion = document.getElementById('filterChampion');
-const filterMap = document.getElementById('filterMap');
-const filterSort = document.getElementById('filterSort');
-const toggleLarge = document.getElementById('toggleLarge');
-
-let allPentas = [];
-let currentPage = 1;
-const PAGE_SIZE = 20;
-let isLoading = false;
-let hasMore = true;
-let observer = null;
-
-function getFilterParams() {
-  const p = new URLSearchParams();
-  if (filterYear.value) p.set('year', filterYear.value);
-  if (filterChampion.value) p.set('champion', filterChampion.value);
-  if (filterMap.value) p.set('map', filterMap.value);
-  p.set('sort', filterSort.value);
-  return p.toString();
-}
-
-async function fetchWithTimeout(url, timeout = 8000) {
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeout);
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(id);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  } catch (e) {
-    clearTimeout(id);
-    throw e;
+async function loadPhotoSwipe() {
+  if (!pswpLightboxClass) {
+    const mod = await import('/js/vendor/photoswipe/photoswipe-lightbox.esm.min.js');
+    pswpLightboxClass = mod.default;
   }
+  return pswpLightboxClass;
 }
 
-async function loadStats() {
-  try {
-    const stats = await fetchWithTimeout(`${API_BASE}/pentas/stats`);
-    statsEl.innerHTML = `
-      <span>Total: ${stats.total}</span>
-      <span>Champions: ${Object.keys(stats.byChampion).length}</span>
-      <span>Years: ${Object.keys(stats.byYear).length}</span>
-    `;
+function galleryApp() {
+  return {
+    items: [],
+    page: 0,
+    total: 0,
+    hasMore: true,
+    loading: false,
+    error: '',
+    large: (() => {
+      try {
+        return localStorage.getItem('penta_large') === '1';
+      } catch {
+        return false;
+      }
+    })(),
+    filters: { year: '', champion: '', map: '', sort: 'desc' },
+    stats: {
+      total: null,
+      championCount: null,
+      yearCount: null,
+      years: [],
+      champions: [],
+      maps: [],
+      byChampion: {},
+      byMap: {},
+    },
+    turnstile: { show: false, siteKey: '', error: '' },
+    randomLoading: false,
+    _started: false,
+    _seq: 0,
+    _turnstileTimer: null,
 
-    if (stats.years) {
-      filterYear.innerHTML = '<option value="">Year</option>' +
-        stats.years.map(y => `<option value="${y.year}">${y.year} (${y.count})</option>`).join('');
-    }
-
-    if (stats.champions) {
-      filterChampion.innerHTML = '<option value="">Champion</option>' +
-        stats.champions.map(c => `<option value="${c}">${c} (${stats.byChampion[c]})</option>`).join('');
-    }
-
-    if (stats.maps && stats.maps.length > 0) {
-      filterMap.innerHTML = '<option value="">Map</option>' +
-        stats.maps.map(m => `<option value="${m}">${m} (${stats.byMap[m]})</option>`).join('');
-    }
-  } catch (e) {
-    statsEl.innerHTML = '<span>Stats error: ' + e.message + '</span>';
-  }
-}
-
-async function loadPage(page) {
-  if (isLoading) return;
-  isLoading = true;
-  sentinel.style.display = 'block';
-  sentinel.textContent = 'Loading more...';
-  sentinel.style.height = '';
-  sentinel.style.padding = '24px';
-  try {
-    const qs = getFilterParams();
-    const data = await fetchWithTimeout(`${API_BASE}/pentas?limit=${PAGE_SIZE}&page=${page}&${qs}`);
-    if (!data || !Array.isArray(data.data)) {
-      throw new Error(data?.error || 'Invalid response');
-    }
-    const items = data.data;
-    if (items.length === 0) {
-      hasMore = false;
-      sentinel.textContent = page === 1 ? 'No results' : 'All loaded';
-      return;
-    }
-    if (page === 1) gallery.innerHTML = '';
-    hasMore = page < data.pagination.totalPages;
-    allPentas = allPentas.concat(items);
-    appendCards(items);
-    currentPage = page;
-  } catch (e) {
-    sentinel.textContent = 'Failed to load: ' + e.message;
-  } finally {
-    isLoading = false;
-    if (!hasMore) {
-      sentinel.textContent = 'All loaded';
-    } else {
-      sentinel.style.display = 'block';
-      sentinel.textContent = '';
-      sentinel.style.height = '1px';
-      sentinel.style.padding = '0';
-    }
-  }
-}
-
-function appendCards(pentas) {
-  const html = pentas.map(p => {
-    const imgUrl = p.imageUrl || p.screenshot || '';
-    const avatarUrl = `${AVATAR_BASE}/${p.champion}.png`;
-    return `
-    <div class="card" data-id="${p.id}">
-      <img src="${imgUrl}" alt="${p.champion}" loading="lazy"
-        onerror="this.parentElement.classList.add('no-img')">
-      <div class="info">
-        <div class="avatar-row">
-          <img class="avatar" src="${avatarUrl}" alt="${p.champion}"
-            onerror="this.style.display='none'">
-          <div>
-            <div class="champion">${p.name}</div>
-            <div class="title">${p.title}</div>
-          </div>
-          <div class="date">${formatDate(p.date)}</div>
-        </div>
-      </div>
-    </div>`;
-  }).join('');
-
-  gallery.insertAdjacentHTML('beforeend', html);
-
-  gallery.querySelectorAll('.card:not(.bound)').forEach(card => {
-    card.classList.add('bound');
-    card.addEventListener('click', () => {
-      const id = parseInt(card.dataset.id);
-      const p = allPentas.find(x => x.id === id);
-      if (p) openLightbox(p);
-    });
-  });
-}
-
-function setupObserver() {
-  observer = new IntersectionObserver(entries => {
-    if (entries[0].isIntersecting && hasMore && !isLoading) {
-      loadPage(currentPage + 1);
-    }
-  }, { rootMargin: '200px' });
-  observer.observe(sentinel);
-}
-
-function resetGallery() {
-  if (observer) observer.disconnect();
-  allPentas = [];
-  currentPage = 1;
-  hasMore = true;
-  gallery.innerHTML = '<div class="loading">Loading...</div>';
-  sentinel.style.display = 'none';
-  sentinel.textContent = 'Loading more...';
-  if (filterYear.value) filterYear.value = '';
-  loadPage(1).then(() => setupObserver());
-}
-
-function onFilterChange() {
-  allPentas = [];
-  currentPage = 1;
-  hasMore = true;
-  gallery.innerHTML = '<div class="loading">Loading...</div>';
-  sentinel.style.display = 'none';
-  if (observer) observer.disconnect();
-  loadPage(1).then(() => setupObserver());
-}
-
-function formatDate(dateStr) {
-  const m = (dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return (dateStr || '').slice(0, 10);
-  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  return `${months[parseInt(m[2])-1]} ${parseInt(m[3])}, ${m[1]}`;
-}
-
-function openLightbox(p) {
-  lightboxImg.src = p.imageUrl || p.screenshot || '';
-  lightboxInfo.textContent = `${p.name} — ${p.title} — ${formatDate(p.date)}`;
-  lightbox.classList.add('active');
-  document.body.style.overflow = 'hidden';
-}
-
-function closeLightbox() {
-  lightbox.classList.remove('active');
-  document.body.style.overflow = '';
-}
-
-document.getElementById('lightboxClose').addEventListener('click', closeLightbox);
-lightbox.addEventListener('click', (e) => {
-  if (e.target === lightbox) closeLightbox();
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeLightbox();
-});
-
-filterYear.addEventListener('change', onFilterChange);
-filterChampion.addEventListener('change', onFilterChange);
-filterMap.addEventListener('change', onFilterChange);
-filterSort.addEventListener('change', onFilterChange);
-
-toggleLarge.addEventListener('click', () => {
-  gallery.classList.toggle('large');
-  toggleLarge.classList.toggle('active');
-});
-
-function hideOverlay() {
-  const el = document.getElementById('turnstile-overlay');
-  if (el) el.classList.add('hidden');
-}
-
-function showOverlay() {
-  const el = document.getElementById('turnstile-overlay');
-  if (el) el.classList.remove('hidden');
-}
-
-function showError(msg) {
-  const widget = document.getElementById('turnstile-widget');
-  if (widget) widget.innerHTML = `<div class="turnstile-error">${msg}</div><button class="turnstile-retry" onclick="location.reload()">Retry</button>`;
-}
-
-function startGallery() {
-  hideOverlay();
-  loadStats();
-  loadPage(1).then(() => setupObserver());
-}
-
-async function initTurnstile() {
-  try {
-    const res = await fetch('/api/config/turnstile');
-    const { siteKey } = await res.json();
-    if (!siteKey) {
-      startGallery();
-      return;
-    }
-
-    // Check if user was verified within the last 24 hours
-    const lastVerified = localStorage.getItem('penta_turnstile_verified');
-    const now = Date.now();
-    if (lastVerified && (now - parseInt(lastVerified, 10) < 24 * 60 * 60 * 1000)) {
-      startGallery();
-      return;
-    }
-
-    // Show the overlay only when verification is actually needed
-    showOverlay();
-
-    window._turnstileReady = () => {
-      turnstile.render('#turnstile-widget', {
-        sitekey: siteKey,
-        callback: () => {
-          localStorage.setItem('penta_turnstile_verified', Date.now());
-          startGallery();
+    init() {
+      this.$watch('large', (v) => {
+        try {
+          localStorage.setItem('penta_large', v ? '1' : '0');
+        } catch {
+          // storage may be unavailable in private browsing
         }
       });
-    };
-    const s = document.createElement('script');
-    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=_turnstileReady';
-    s.async = true;
-    s.defer = true;
-    document.head.appendChild(s);
-  } catch (e) {
-    showError('Failed to load verification config. Please try again later.');
-  }
-  setTimeout(() => {
-    const overlay = document.getElementById('turnstile-overlay');
-    if (!overlay || overlay.classList.contains('hidden')) return;
-    showError('Verification script failed to load. Please disable ad blocker or check your network connection.');
-  }, 10000);
-}
+      this.initTurnstile();
+    },
 
-initTurnstile();
+    async initTurnstile() {
+      try {
+        const res = await fetch('/api/config/turnstile');
+        const { siteKey } = await res.json();
+        if (!siteKey) {
+          this.turnstile.show = false;
+          return this.start();
+        }
+        let last = 0;
+        try {
+          last = Number(localStorage.getItem('penta_turnstile_verified') || 0);
+        } catch {
+          // storage may be unavailable in private browsing
+        }
+        if (last && Date.now() - last < 24 * 60 * 60 * 1000) {
+          this.turnstile.show = false;
+          return this.start();
+        }
+        this.turnstile.siteKey = siteKey;
+        this.turnstile.show = true;
+        this.renderTurnstile();
+      } catch {
+        this.turnstile.show = true;
+        this.turnstile.error = 'Failed to load verification config. Please try again later.';
+      }
+    },
+
+    renderTurnstile() {
+      const siteKey = this.turnstile.siteKey;
+      this.turnstile.error = '';
+      window._turnstileReady = () => {
+        try {
+          turnstile.render('#turnstile-widget', {
+            sitekey: siteKey,
+            callback: () => {
+              try {
+                localStorage.setItem('penta_turnstile_verified', String(Date.now()));
+              } catch {
+                // storage may be unavailable in private browsing
+              }
+              this.turnstile.show = false;
+              this.start();
+            },
+            'error-callback': () => {
+              this.turnstile.error = 'Verification failed. Please retry.';
+            },
+          });
+        } catch {
+          this.turnstile.error = 'Verification failed to start. Please retry.';
+        }
+      };
+      if (window.turnstile) {
+        window._turnstileReady();
+        return;
+      }
+      const s = document.createElement('script');
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=_turnstileReady';
+      s.async = true;
+      s.defer = true;
+      document.head.appendChild(s);
+      clearTimeout(this._turnstileTimer);
+      this._turnstileTimer = setTimeout(() => {
+        if (this.turnstile.show && !this.turnstile.error) {
+          this.turnstile.error = 'Verification script failed to load. Please disable ad blocker or check your network connection.';
+        }
+      }, 10000);
+    },
+
+    retryTurnstile() {
+      this.turnstile.error = '';
+      if (!this.turnstile.siteKey) {
+        this.initTurnstile();
+        return;
+      }
+      const old = document.querySelector('script[src*="challenges.cloudflare.com"]');
+      if (old) old.remove();
+      delete window.turnstile;
+      this.renderTurnstile();
+    },
+
+    start() {
+      if (this._started) return;
+      this._started = true;
+      this.loadStats();
+      this.loadPage(1);
+    },
+
+    async loadStats() {
+      try {
+        const res = await fetch('/api/pentas/stats');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const s = await res.json();
+        this.stats = {
+          total: s.total,
+          championCount: Object.keys(s.byChampion || {}).length,
+          yearCount: Object.keys(s.byYear || {}).length,
+          years: s.years || [],
+          champions: s.champions || [],
+          maps: s.maps || [],
+          byChampion: s.byChampion || {},
+          byMap: s.byMap || {},
+        };
+      } catch {
+        // stats are non-critical; the gallery still renders
+      }
+    },
+
+    queryString() {
+      const p = new URLSearchParams();
+      if (this.filters.year) p.set('year', this.filters.year);
+      if (this.filters.champion) p.set('champion', this.filters.champion);
+      if (this.filters.map) p.set('map', this.filters.map);
+      p.set('sort', this.filters.sort);
+      return p.toString();
+    },
+
+    async loadPage(page) {
+      if (this.loading && page !== 1) return;
+      const seq = ++this._seq;
+      this.loading = true;
+      this.error = '';
+      try {
+        const res = await fetch(`/api/pentas?limit=20&page=${page}&${this.queryString()}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (seq !== this._seq) return;
+        if (!data || !Array.isArray(data.data)) throw new Error(data?.error || 'Invalid response');
+        this.items = page === 1 ? data.data : this.items.concat(data.data);
+        this.page = page;
+        this.total = data.pagination.total;
+        this.hasMore = page < data.pagination.totalPages;
+      } catch (e) {
+        if (seq === this._seq) this.error = 'Failed to load: ' + e.message;
+      } finally {
+        if (seq === this._seq) this.loading = false;
+      }
+    },
+
+    loadMore() {
+      if (this.loading || !this.hasMore || this.page === 0) return;
+      this.loadPage(this.page + 1);
+    },
+
+    onFilterChange() {
+      this.items = [];
+      this.page = 0;
+      this.hasMore = true;
+      this.total = 0;
+      this.loadPage(1);
+    },
+
+    resetFilters() {
+      this.filters = { year: '', champion: '', map: '', sort: 'desc' };
+      this.onFilterChange();
+    },
+
+    retry() {
+      if (this.page === 0) this.loadPage(1);
+      else this.loadMore();
+    },
+
+    thumb(url, width) {
+      return PM.thumbUrl(url, width);
+    },
+
+    srcset(url) {
+      return PM.srcset(url);
+    },
+
+    avatar(champion) {
+      return PM.avatarUrl(champion);
+    },
+
+    formatDate(date) {
+      return PM.formatDate(date);
+    },
+
+    async openRandom() {
+      if (this.randomLoading) return;
+      this.randomLoading = true;
+      try {
+        const res = await fetch('/api/pentas/random');
+        if (!res.ok) throw new Error('No pentakills yet');
+        const p = await res.json();
+        await this.openLightbox(0, [p]);
+      } catch (e) {
+        this.error = e.message;
+      } finally {
+        this.randomLoading = false;
+      }
+    },
+
+    async openLightbox(index, list) {
+      const items = list || this.items;
+      if (!items[index]) return;
+      try {
+        const PhotoSwipeLightbox = await loadPhotoSwipe();
+        const cards = list ? [] : document.querySelectorAll('#gallery .card');
+        const dataSource = items.map((p, i) => {
+          const img = cards[i]?.querySelector('.card-media img');
+          const url = p.imageUrl || p.screenshot || '';
+          const nw = img?.naturalWidth || 0;
+          const nh = img?.naturalHeight || 0;
+          const cdn = PM.isCdnImage(url);
+          const width = cdn ? 1920 : nw || 1920;
+          const height = cdn ? (nw && nh ? Math.round((1920 * nh) / nw) : 1080) : nh || 1080;
+          return {
+            src: PM.fullUrl(url),
+            width,
+            height,
+            alt: `${p.name} ${p.title} — ${p.champion}`,
+            caption: `${p.name} — ${p.title} — ${PM.formatDate(p.date)}${p.map ? ' — ' + p.map : ''}`,
+          };
+        });
+        const lightbox = new PhotoSwipeLightbox({
+          dataSource,
+          pswpModule: () => import('/js/vendor/photoswipe/photoswipe.esm.min.js'),
+          bgOpacity: 0.94,
+          showHideAnimationType: 'zoom',
+          wheelToZoom: true,
+        });
+        lightbox.on('uiRegister', () => {
+          lightbox.pswp.ui.registerElement({
+            name: 'caption',
+            order: 9,
+            isButton: false,
+            appendTo: 'root',
+            html: '',
+            onInit: (el, pswp) => {
+              pswp.on('change', () => {
+                const data = pswp.currSlide?.data;
+                el.textContent = data?.caption || '';
+                el.style.display = data?.caption ? '' : 'none';
+              });
+            },
+          });
+        });
+        lightbox.init();
+        lightbox.loadAndOpen(index);
+      } catch (e) {
+        console.error(e);
+        this.error = 'Failed to open image viewer';
+      }
+    },
+  };
+}

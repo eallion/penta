@@ -1,186 +1,94 @@
 # Penta Gallery
 
-League of Legends Penta Kill 截图画廊。部署在 EdgeOne Pages，图片存储于 Tencent COS，数据存储于 EdgeOne KV。
+英雄联盟五杀（Pentakill）截图图集。部署在 EdgeOne Makers（原 EdgeOne Pages），数据存储于 EdgeOne KV，新上传图片存储于 EdgeOne Blob，历史图片继续使用腾讯云 COS（`images.eallion.com`）。
+
+公开 API 的响应体与旧版本保持逐字节一致，可直接供博客构建等外部程序引用。
 
 ## 架构
 
 ```
-Browser ─→ EdgeOne Pages ─→ Edge Functions (V8) ─→ KV (pentas:all, config:*)
-           │                    │
-           │                    └──→ COS (presigned upload)
-           │
-           └──→ Service Worker ─→ Cache API (image caching)
+Browser
+  ├─ 静态页面 index.html / admin/index.html
+  ├─ Alpine.js 3 + PhotoSwipe 5（已 vendored，无运行时 CDN 依赖）
+  ├─ /api/*  → Edge Functions（Hono 5 + Zod 4）→ KV
+  │              └─ pentas:all / pentas:private / config:* / lol:champions
+  ├─ /img/*  → Edge Functions → Blob store "penta"
+  └─ images.eallion.com（历史截图，COS 图片处理生成 WebP 缩略图）
 ```
 
-- **EdgeOne Pages**: 静态文件 + Edge Functions API
-- **EdgeOne KV**: 存储 penta 数据和配置（全局变量 `KV`，不在 `context.env` 上）
-- **COS**: 存储截图文件，通过 presigned URL 实现浏览器直传
-- **Service Worker**: 缓存 CDN 图片，刷新不重复下载
+- **EdgeOne Makers**：静态资源 + Edge Functions + KV + Blob + Cache API
+- **Hono 5.0.6**：路由、CORS、Cache 中间件、ETag/304
+- **Zod 4 + @hono/zod-validator**：查询参数与请求体校验
+- **@edgeone/pages-blob 0.0.21**：Blob 预签名上传、读取、删除
+- **Alpine.js 3.17.6 + @alpinejs/intersect**：画廊与后台交互
+- **PhotoSwipe 5.4.4**：灯箱
+- 无 Service Worker、无前端构建步骤、无运行时第三方 CDN 依赖
 
 ## 目录结构
 
 ```
 /
-├── index.html                # 画廊首页（含筛选栏）
-├── admin/index.html          # 管理后台
-├── favicon.png               # 网站图标
-├── css/style.css             # 样式（暗色主题、Grid 布局、筛选栏）
+├── index.html                    # 画廊首页
+├── admin/index.html              # 管理后台
+├── css/
+│   ├── style.css                 # 画廊样式（暗色主题、Grid、灯箱）
+│   └── admin.css                 # 后台样式
 ├── js/
-│   ├── gallery.js            # 画廊前端（无限滚动、筛选、大图模式）
-│   ├── admin.js              # 管理前端（CRUD、设置、排序）
-│   └── cos-upload.js         # COS 浏览器直传
-├── sw.js                     # Service Worker（图片缓存）
-├── pentas.json               # 原始 penta 参考数据（含 map 字段，不提交 Git）
-├── edge-functions/api/       # Edge Functions API
-│   ├── pentas.js             # GET /api/pentas?page=&limit=&sort=&year=&champion=&map=
-│   ├── pentas/stats.js       # GET /api/pentas/stats 统计 + 筛选选项
-│   ├── pentas/random.js      # GET /api/pentas/random 随机一条
-│   ├── pentas/[id].js        # GET /api/pentas/:id 单条
-│   ├── config/turnstile.js   # GET /api/config/turnstile Turnstile 人机验证 site key
-│   └── admin/
-│       ├── login.js          # POST /api/admin/login 认证
-│       ├── pentas.js         # POST /api/admin/pentas 创建 + 列表
-│       ├── pentas/[id].js    # PUT/DELETE /api/admin/pentas/:id
-│       ├── config/cos.js     # GET/PUT /api/admin/config/cos COS 配置
-│       ├── config/password.js # PUT /api/admin/config/password 改密
-│       └── upload-token.js   # GET /api/admin/upload-token COS presigned URL
-├── scripts/
-│   ├── map-screenshots.js    # 截图文件 → penta 记录映射
-│   └── generate-kv-data.js   # 生成 KV 种子数据
-├── screenshot/               # 本地截图文件（命名: YYYYMMDD-ChampionName.ext）
-├── data/
-│   └── kv-seed-output.json   # 生成的 KV 种子数据（已匹配 CDN URL + map 字段）
-├── edgeone.json              # EdgeOne Pages 配置（entry: ".", edge-functions 入口）
-└── package.json
+│   ├── media.js                  # 图片 URL / srcset / 日期格式化
+│   ├── gallery.js                # 画廊（Alpine、无限滚动、筛选、灯箱）
+│   ├── admin.js                  # 后台（登录、CRUD、上传、可见性、设置）
+│   └── vendor/                   # Alpine.js、Alpine Intersect、PhotoSwipe
+├── edge-functions/
+│   ├── api/[[default]].js        # /api/* 入口
+│   ├── img/[[default]].js        # /img/* 入口
+│   └── _lib/
+│       ├── app.js                # Hono API 应用（公开 + 管理）
+│       ├── images.js             # Blob 图片服务与访问控制
+│       ├── data.js               # KV 数据、统计、查询、Data Dragon
+│       ├── auth.js               # 管理员认证与密码哈希
+│       └── bindings.js           # KV / Blob / executionContext 绑定
+├── tests/
+│   ├── api.test.mjs              # node:test API 测试
+│   ├── mock-server.mjs           # 本地 mock 服务器（内存 KV/Blob）
+│   ├── mock-kv.mjs / mock-blob.mjs
+│   └── fixtures/                 # 线上公开 API 响应快照
+├── edgeone.json                  # EdgeOne Makers 配置
+├── package.json
+└── README.md
 ```
-
-## 部署步骤
-
-### 1. EdgeOne Pages 创建项目
-
-1. 登录 [EdgeOne Pages 控制台](https://console.cloud.tencent.com/edgeone/pages)
-2. 创建项目 → 关联 Git 仓库（或手动上传）
-3. 构建配置：无需构建命令，直接使用源码部署
-4. **关键**：在控制台设置 `entry: "."`（项目根目录作为静态文件入口）
-5. **KV 绑定**：变量名必须为 `KV`（全局变量，非 `context.env.KV`）
-
-### 2. KV 数据
-
-需要写入以下 KV 键：
-
-#### a. `pentas:all` — 完整 penta 数据
-
-从 `pentas.json` 读取并序列化为 JSON 字符串写入。数据格式：
-
-```json
-[
-  {
-    "id": 1,
-    "champion": "LeeSin",
-    "name": "李青",
-    "title": "盲僧",
-    "map": "嚎哭深渊",
-    "date": "2024-06-15T12:00:00.000Z",
-    "heroId": 64,
-    "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240615-Leesin.jpg"
-  }
-]
-```
-
-#### b. `pentas:counter` — ID 计数器
-
-```
-111
-```
-
-最后一条记录的 ID 值，新增时自动递增。
-
-#### c. `config:admin` — 管理员配置
-
-```json
-{
-  "tokenValue": "your-generated-uuid"
-}
-```
-
-- `tokenValue` 是登录后返回的认证令牌
-- `passwordHash` 可选，未设置时使用环境变量 `ADMIN_PASSWORD` 或默认密码 `penta`
-
-#### d. `config:cos` — COS 配置
-
-```json
-{
-  "secretId": "AKIDxxxxx",
-  "secretKey": "xxxxx",
-  "bucket": "my-bucket",
-  "region": "ap-guangzhou",
-  "pathPrefix": "penta/images",
-  "cdnDomain": "cdn.example.com"
-}
-```
-
-也可部署后通过 admin 后台 Settings 页面配置。
-
-### 3. 环境变量（可选）
-
-| 变量名 | 说明 |
-|--------|------|
-| `ADMIN_PASSWORD` | 管理员密码。未设置时默认使用 `penta` |
-| `TURNSTILE_SITE_KEY` | Cloudflare Turnstile Site Key。设置后画廊首页会启用人机验证，通过后才加载内容。API 端点不受影响。不设置则跳过验证直接显示 |
-
-密码优先级：环境变量 > KV `config:admin.passwordHash` > 默认 `penta`
-
-### 4. 自定义域名
-
-在 EdgeOne Pages 控制台添加自定义域名（如 `penta.eallion.com`），按提示配置 DNS CNAME。
-
-### 5. COS 配置
-
-1. 在 [COS 控制台](https://console.cloud.tencent.com/cos) 创建/使用已有存储桶
-2. 获取 API 密钥（SecretId + SecretKey）
-3. 部署后登录 admin 后台 → Settings → COS Configuration 填写配置并保存
-4. 点击 "Test Connection" 验证连通性
-
-### 6. 上传截图
-
-方式一（批量）：截图文件放入 `screenshot/`，运行 `node scripts/generate-kv-data.js`，将输出写入 KV `pentas:all`
-
-方式二（单张）：登录 admin 后台 → Pentas → Add Penta 或 Edit → 选择文件上传（浏览器直传 COS）
-
-### 7. 截图文件命名规则
-
-| 格式 | 示例 |
-|------|------|
-| `YYYYMMDD-ChampionName.ext` | `20240615-Leesin.jpg` |
-| `YYYYMMDD-N-ChampionName.ext` | `20240615-2-Leesin.jpg` |
-| `duowan_lol_champion_YYYYMMDD_*.ext` | `duowan_lol_leesin_20240615_123456.jpg` |
-
-Hero 头像使用腾讯官方英雄数据源：
-`https://game.gtimg.cn/images/lol/act/img/champion/{ChampionName}.png`
 
 ## 功能
 
 ### 画廊首页
 
-- **人机验证**（可选）：配置 `TURNSTILE_SITE_KEY` 后，页面加载前显示 Cloudflare Turnstile 验证，通过后才加载画廊内容
-- **Grid 布局**：自适应列数（`auto-fill, minmax(280px, 1fr)`），图片强制 16:9 裁剪
-- **无限滚动**：每次加载 20 条，IntersectionObserver 触底自动加载
-- **筛选栏**（header 下方）：
-  - **Year**：2011 至当前年份，无数据年份显示 (0)
-  - **Champion**：仅显示已有截图的英雄
-  - **Map**：按地图筛选（数据需有 `map` 字段）
-  - **Sort**：Newest / Oldest 切换
-  - **Large View**：大图模式（列数减半，2 列或 1 列）
-- **图片缓存**：Service Worker 拦截图片请求，缓存复用
-- **Lightbox**：点击卡片查看大图
+- **统计**：Pentas / Champions / Years
+- **筛选**：Year、Champion、Map、Sort（Newest / Oldest）
+- **大图模式**：列数减半，状态保存在 `localStorage`
+- **无限滚动**：每页 20 条，Alpine `x-intersect` 触底加载
+- **随机一条**：`/api/pentas/random`，用 PhotoSwipe 打开
+- **PhotoSwipe 灯箱**：caption 显示 `name — title — date — map`，支持键盘、滑动、缩放
+- **响应式图片**：`srcset` 480/800/1200w WebP（COS 图片处理），灯箱使用 1920w WebP q85；Blob 图片直接使用原图
+- **Turnstile 人机验证**（可选）：配置后首次访问显示验证，通过后 24 小时内免验证
+- 暗色主题、骨架屏、空状态、错误重试、`prefers-reduced-motion`
 
-### 管理后台
+### 管理后台 `/admin/`
 
-路径 `/admin/`，需密码登录。
+- 密码登录，token 存于 `sessionStorage`
+- 表格搜索、按 ID / Champion / Title / Map / Date 排序
+- 新增、编辑、删除记录
+- 输入 Hero ID 自动填充 Champion / 中文名 / 称号（Data Dragon）
+- 图片上传：Blob 预签名 PUT 直传，自动填入 `/img/...` URL 并预览
+- **Public / Private** 一键切换
+- 设置：Turnstile 开关与 Site Key、修改密码
+- 提示：若控制台设置了 `ADMIN_PASSWORD`，其优先级高于后台修改的密码
 
-- **Pentas 标签**：表格展示所有记录，点击列头可排序（ID/Champion/Title/Map/Date）
-- **CRUD**：增删改 penta 记录，支持上传新截图
-- **Settings 标签**：COS 配置管理、密码修改
+### 公开 / 非公开
+
+- 每条记录默认公开；后台可切换为私有
+- 私有记录不会出现在 `/api/pentas`、`/api/pentas/stats`、`/api/pentas/random`、`/api/pentas/:id`（返回 404），仅在 `/api/admin/pentas` 中可见
+- 私有记录的 Blob 图片 `/img/<key>` 需要管理员 `Authorization: Bearer {token}`，否则返回 404；未被任何记录引用的 Blob 图片同样按私有处理
+- 历史 `images.eallion.com` 图片：私有记录只隐藏元数据，外部 CDN URL 本身无法撤回；如需彻底隐藏请删除或替换该图片
+- 公开 API 响应体与旧版本逐字节一致（`tests/fixtures/` 来自线上抓取）
 
 ## API 文档
 
@@ -189,60 +97,178 @@ Hero 头像使用腾讯官方英雄数据源：
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/pentas` | 分页查询，支持筛选和排序 |
+| GET | `/api/pentas/stats` | 统计数据 + 筛选选项（years / champions / maps） |
+| GET | `/api/pentas/random` | 随机一条（`Cache-Control: no-store`） |
+| GET | `/api/pentas/:id` | 单条详情 |
+| GET | `/api/config/turnstile` | 返回 Turnstile site key（`no-store`） |
+| GET | `/api/lol/champion/:id` | 英雄中英文信息（Data Dragon，KV 缓存 24h） |
 
-查询参数：
+`GET /api/pentas` 查询参数：
 
 | 参数 | 说明 | 示例 |
 |------|------|------|
 | `limit` | 每页数量（默认 50） | `limit=20` |
 | `page` | 页码（默认 1） | `page=2` |
-| `sort` | 排序方向 | `asc` 或 `desc`（默认 desc） |
+| `sort` | 排序方向 | `asc` 或 `desc`（默认 `desc`） |
 | `year` | 按年份筛选 | `year=2025` |
 | `champion` | 按英雄筛选 | `champion=LeeSin` |
 | `map` | 按地图筛选 | `map=嚎哭深渊` |
+| `title` | 按称号筛选 | `title=盲僧` |
+| `name` | 按中文名筛选 | `name=李青` |
 
 返回格式：
+
 ```json
 {
-  "data": [...],
+  "data": [
+    {
+      "id": 70,
+      "heroId": "81",
+      "name": "伊泽瑞尔",
+      "champion": "Ezreal",
+      "title": "探险家",
+      "date": "2022-02-08T16:32:04",
+      "screenshot": "ec2d1f01-5246-4b12-b479-e6cbe304dd13.jpg",
+      "imageUrl": "https://images.eallion.com/images/penta/screenshot/20220208-Ezreal.jpg",
+      "map": "嚎哭深渊"
+    }
+  ],
   "pagination": {
     "page": 1,
     "limit": 20,
-    "total": 111,
-    "totalPages": 6
+    "total": 133,
+    "totalPages": 7
   }
 }
 ```
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/api/pentas/stats` | 统计数据 + 筛选选项（years/champions/maps） |
-| GET | `/api/pentas/random` | 随机一条 |
-| GET | `/api/pentas/:id` | 单条详情 |
-| GET | `/api/config/turnstile` | 返回 Turnstile site key（从环境变量读取） |
+缓存与协商：
+
+- 公开 GET 响应：`Cache-Control: public, max-age=30, s-maxage=60`
+- 弱 ETag（`W/"<sha1>"`），`If-None-Match` 命中返回 `304`
+- CORS：`Access-Control-Allow-Origin: *`
+- 错误响应：`Cache-Control: no-store`
 
 ### 管理 API
 
-需要 `Authorization: Bearer {token}` 请求头。
+需要 `Authorization: Bearer {token}` 请求头（登录接口除外）。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/api/admin/login` | 登录，body: `{password}`，返回 token |
-| POST | `/api/admin/pentas` | 新增 penta |
-| PUT | `/api/admin/pentas/:id` | 更新 penta |
-| DELETE | `/api/admin/pentas/:id` | 删除 penta |
-| GET | `/api/admin/config/cos` | 获取 COS 配置（secretKey 脱敏） |
-| PUT | `/api/admin/config/cos` | 更新 COS 配置 |
-| PUT | `/api/admin/config/password` | 修改密码 |
-| GET | `/api/admin/upload-token` | 获取 COS presigned URL |
+| POST | `/api/admin/login` | 登录，body `{password}`，返回 `{token}` |
+| GET | `/api/admin/pentas` | 全部记录（含私有） |
+| GET | `/api/admin/visibility` | 返回 `{privateIds: [...]}` |
+| POST | `/api/admin/pentas` | 新增记录，body 可含 `public: false` |
+| PUT | `/api/admin/pentas/:id` | 更新记录，body 可含 `public: true/false` |
+| DELETE | `/api/admin/pentas/:id` | 删除记录；若 `imageUrl` 为 `/img/...` 同时删除 Blob 图片 |
+| GET | `/api/admin/upload-token` | 获取 Blob 上传地址，query：`key`、`content-type` |
+| GET | `/api/admin/config/turnstile` | 读取 Turnstile 配置 |
+| PUT | `/api/admin/config/turnstile` | 保存 `{enabled, siteKey}` |
+| PUT | `/api/admin/config/password` | 修改密码，body `{currentPassword, newPassword}` |
+
+上传流程：
+
+1. `GET /api/admin/upload-token?key=20261227-LeeSin&content-type=image/png`
+2. 返回 `{uploadUrl, url, key, expires}`（`uploadUrl` 10 分钟有效）
+3. 浏览器 `PUT uploadUrl`，`Content-Type` 与申请时一致
+4. 将 `url`（`/img/images/20261227-LeeSin-<8位随机>.<ext>`）保存到记录的 `imageUrl`
+
+## 数据与存储
+
+### KV 键
+
+| 键 | 说明 |
+|----|------|
+| `pentas:all` | 全部记录 JSON 数组（字段：`id, heroId, name, champion, title, map, date, imageUrl`，部分记录含 `screenshot`） |
+| `pentas:counter` | 最后一条记录的 ID，新增时自增 |
+| `pentas:private` | 私有记录 ID 数组（新增键；不存在时视为全部公开） |
+| `config:admin` | `{tokenValue, passwordHash?}` |
+| `config:turnstile` | `{enabled, siteKey}` |
+| `lol:champions` | Data Dragon 英雄映射缓存（TTL 86400） |
+
+KV 绑定变量名必须为 `KV`（Edge Functions 全局变量，不在 `context.env` 上）。
+
+### Blob
+
+- Store 名称：`penta`，一致性：`strong`
+- Key 格式：`images/<日期>-<英雄>-<8位随机>.<ext>`
+- 新上传通过 `createUploadUrl` 预签名直传，读取与删除通过 `@edgeone/pages-blob`
+- 公开图片：`Cache-Control: public, max-age=60, s-maxage=60`
+- 私有/未引用图片：需管理员 token，响应 `Cache-Control: private, no-store`
+- 删除记录时尽力删除对应 Blob 图片
+
+### 历史 COS 图片
+
+- 现有 `images.eallion.com` URL 保持不变
+- 缩略图使用 COS 图片处理参数：`?imageMogr2/thumbnail/640x/quality/80/format/webp`
+- 后台已移除 COS 配置与 COS 直传；`config:cos` KV 键不再使用
+- 新上传统一走 Blob，不再需要 COS 密钥
+
+> 为什么用 Blob + KV 而不是 PostgreSQL：当前账号 PostgreSQL 免费版配额 2/2 已满（favorite、links 占用），无法新建数据库。现有 KV 数据与配置无需迁移，Blob 负责新图片。
+
+## 性能
+
+基于线上 133 条数据实测：
+
+- 首屏 20 张图：原图合计 **27.63 MB** → 480w WebP 约 **469 KB（约 60x）**，800w WebP 约 **998 KB（约 28x）**
+- 灯箱 1920w WebP q85：比原图小 **1.8–10x**
+- 公开 API：20 条约 4.6 KB；ETag/304 + Cache API + CDN 缓存；线上基线 TTFB 35–400 ms
+- 静态资源：Alpine 约 56 KB、Alpine Intersect 约 2 KB、PhotoSwipe 约 75 KB（打开灯箱时按需加载）、画廊业务 JS 约 10 KB；`/js/*`、`/css/*` 由 `edgeone.json` 设置 `max-age=86400`
+- 移除 Service Worker，改用浏览器 HTTP 缓存 + CDN + 响应式图片
 
 ## 本地开发
 
 ```bash
-npm i -g edgeone-cli
-edgeone login
-edgeone pages link
-edgeone pages dev
+npm install
+npm test                      # node --test tests/（8 个用例）
+npm run dev                   # makers dev（需登录并已 link 项目，连接真实 KV/Blob）
+node tests/mock-server.mjs    # 本地 mock 服务器，默认 http://127.0.0.1:8097
 ```
 
-Edge Functions 入口 `edge-functions/`，静态文件在项目根目录。
+- `makers dev` 连接真实 KV/Blob，**不要**在开发服务器上调用写接口，以免污染线上数据
+- `tests/mock-server.mjs` 使用内存 KV/Blob 与 `tests/fixtures/`，支持 `PORT`、`TURNSTILE_KEY` 环境变量
+- `makers build` / `makers validate` 用于构建与配置校验
+- 浏览器 UI 测试可使用 Playwright（未提交到仓库）
+
+## 部署
+
+- EdgeOne Makers 项目：`penta`（`pages-riwzygncemoy`），关联 CNB 仓库 `cnb.cool/eallion/penta`
+- 推送到 CNB `main` 后，`.cnb.yml` 触发 EdgeOne Pages 构建部署；GitHub 仓库 `eallion/penta` 作为源码镜像与 PR 审核入口
+- 绑定：KV 变量 `KV`；Blob store `penta`；环境变量 `TURNSTILE_SITE_KEY`、可选 `ADMIN_PASSWORD`
+- `edgeone.json`：`entry: "."`，Edge Functions 入口 `edge-functions`，`/js/*` 与 `/css/*` 缓存头
+- 注意：CNB 关联项目不支持 `makers deploy` 直接上传（`PROJECT_PROVIDER_UNSUPPORTED`），需通过 CNB `main` 推送部署
+
+## 测试
+
+`npm test` 覆盖：
+
+1. 14 个公开 API 响应与线上 fixture 逐字节一致
+2. 缓存头、ETag、弱/强 `If-None-Match` 304、CORS、`no-store`
+3. 私有记录从列表、统计、随机、按 ID 查询中隐藏
+4. 管理员登录、token 校验、`ADMIN_PASSWORD` 环境变量优先
+5. 管理 CRUD 字段形状与公开/私有切换
+6. 上传 token、Blob 图片读取、私有图片访问控制、孤儿图片、路径校验
+7. Turnstile 配置与修改密码
+8. Turnstile site key 环境变量回退
+
+## 从旧版本迁移
+
+- 旧版按路由拆分的 Edge Functions 合并为 `edge-functions/api/[[default]].js` + `edge-functions/_lib/*`
+- 删除 `cloud-functions/`、`js/cos-upload.js`、`sw.js`、旧 `scripts/`
+- 删除 COS 配置接口；`config:cos` KV 键不再使用
+- 现有 KV 数据、管理员密码/token 不变，无需迁移
+- 新增可选 KV 键 `pentas:private`；不存在时全部公开
+- 公开 API 响应体不变（由 fixture 测试保证）
+
+## 已知限制
+
+- PostgreSQL 免费版配额已满（2/2），因此采用 Blob + KV
+- 私有记录若引用外部 `images.eallion.com` 图片，CDN URL 本身仍可能被直接访问，仅元数据从公开 API/画廊隐藏
+- 公开 Blob 图片缓存 60 秒，切换私有后 CDN 可能有最多约 60 秒延迟
+- `ADMIN_PASSWORD` 环境变量优先于后台修改的密码
+- 项目为 CNB 关联类型，无法用 `makers deploy -e preview` 做预览部署；Blob SDK 已在 `makers dev` 下用真实 Blob store 验证，生产边缘运行时待 CNB 部署后确认
+- 上传后取消弹窗会留下未引用的 Blob 图片（按私有处理，公开不可访问，无自动清理）
+
+## License
+
+MIT

@@ -1,0 +1,231 @@
+{
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "id": 117,
+        "heroId": "110",
+        "name": "惩戒之箭",
+        "champion": "Varus",
+        "title": "韦鲁斯",
+        "map": "嚎哭深渊",
+        "date": "2025-10-19T12:20:00.000Z",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20251019-Varus.jpg"
+      },
+      {
+        "id": 116,
+        "heroId": "21",
+        "name": "厄运小姐",
+        "champion": "Miss Fortune",
+        "title": "赏金猎人",
+        "map": "莲华栈桥",
+        "date": "2025-10-18T16:09:00.000Z",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20251018-MissFortune.jpg"
+      },
+      {
+        "id": 112,
+        "heroId": "18",
+        "name": "崔丝塔娜",
+        "champion": "Tristana",
+        "title": "麦林炮手",
+        "date": "2025-10-14T15:53:00.000Z",
+        "screenshot": "d703a9d8-92fc-43e1-bb5c-efe49991e9b6.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20251014-Tristana.jpg",
+        "map": "莲华栈桥"
+      },
+      {
+        "id": 111,
+        "heroId": "121",
+        "name": "卡兹克",
+        "champion": "Khazix",
+        "title": "虚空掠夺者",
+        "date": "2025-09-22T17:31:00.000Z",
+        "screenshot": "40aa9da3-9fe3-428b-a42e-cc18d4652a05.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20250923-Khazix.jpg",
+        "map": "莲华栈桥"
+      },
+      {
+        "id": 110,
+        "heroId": "18",
+        "name": "崔丝塔娜",
+        "champion": "Tristana",
+        "title": "麦林炮手",
+        "date": "2025-09-21T19:21:00.000Z",
+        "screenshot": "3f9d3ed5-2593-4cec-8ec3-0575a8cde387.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20250922-2-Tristana.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 109,
+        "heroId": "18",
+        "name": "崔丝塔娜",
+        "champion": "Tristana",
+        "title": "麦林炮手",
+        "date": "2025-09-21T19:12:00.000Z",
+        "screenshot": "d480568c-7544-4c44-bc4d-798419ca71a7.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20250922-Tristana.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 108,
+        "heroId": "67",
+        "name": "薇恩",
+        "champion": "Vayne",
+        "title": "暗夜猎手",
+        "date": "2025-09-21T17:51:00.000Z",
+        "screenshot": "c5ce84ee-8b3e-4e12-b1f9-799044d703c4.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20250922-Vayne.jpg",
+        "map": "屠夫之桥"
+      },
+      {
+        "id": 107,
+        "heroId": "221",
+        "name": "泽丽",
+        "champion": "Zeri",
+        "title": "祖安花火",
+        "date": "2025-09-16T17:31:00.000Z",
+        "screenshot": "98301ba9-83f4-431a-ac7e-935ff868afe9.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20250917-Zeri.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 106,
+        "heroId": "360",
+        "name": "莎弥拉",
+        "champion": "Samira",
+        "title": "沙漠玫瑰",
+        "date": "2025-09-06T16:31:00.000Z",
+        "screenshot": "477fc031-4a51-4172-be25-8faf9fe2e9d6.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20250907-Samira.jpg",
+        "map": "屠夫之桥"
+      },
+      {
+        "id": 105,
+        "heroId": "360",
+        "name": "莎弥拉",
+        "champion": "Samira",
+        "title": "沙漠玫瑰",
+        "date": "2025-09-04T08:17:00.000Z",
+        "screenshot": "ae152030-2898-4e48-ac99-5d10b609f5b2.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20250904-Samira.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 1,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2025-08-18T16:32:00.000Z",
+        "screenshot": "6ffd9ca0-624a-4814-8f28-7fee8cd3500d.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20250818-LeeSin.jpg",
+        "map": "莲华栈桥"
+      },
+      {
+        "id": 3,
+        "heroId": "110",
+        "name": "韦鲁斯",
+        "champion": "Varus",
+        "title": "惩戒之箭",
+        "date": "2024-07-16T16:32:00.000Z",
+        "screenshot": "5ba93e4e-fee7-4779-89af-150352c4edec.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240716-Varus.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 4,
+        "heroId": "119",
+        "name": "德莱文",
+        "champion": "Draven",
+        "title": "荣耀行刑官",
+        "date": "2024-07-15T16:32:00.000Z",
+        "screenshot": "e78230b2-3ebf-405f-9aa0-05dcce4cd878.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240715-Draven.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 5,
+        "heroId": "21",
+        "name": "厄运小姐",
+        "champion": "MissFortune",
+        "title": "赏金猎人",
+        "date": "2024-07-13T16:32:00.000Z",
+        "screenshot": "400ae3ca-8b52-4fb7-a6ed-2ff0d36c5ba2.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240713-MissFortune.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 6,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2024-07-10T16:32:00.000Z",
+        "screenshot": "d7e8116b-2f1b-43aa-9297-1dc121856e2e.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240710-LeeSin.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 7,
+        "heroId": "901",
+        "name": "斯莫德",
+        "champion": "Smolder",
+        "title": "炽炎雏龙",
+        "date": "2024-07-07T16:32:00.000Z",
+        "screenshot": "c119517b-4c92-4df8-a09b-14995fc89ac3.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240707-Smolder.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 8,
+        "heroId": "81",
+        "name": "伊泽瑞尔",
+        "champion": "Ezreal",
+        "title": "探险家",
+        "date": "2024-07-07T16:32:00.000Z",
+        "screenshot": "a1b9e5de-086f-4fab-b826-95af5f93b3fb.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240707-Ezreal.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 9,
+        "heroId": "236",
+        "name": "卢锡安",
+        "champion": "Lucian",
+        "title": "圣枪游侠",
+        "date": "2024-07-06T16:32:00.000Z",
+        "screenshot": "72c17b86-66fe-4ccd-9339-8db67672d65a.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240706-Lucian.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 10,
+        "heroId": "360",
+        "name": "莎弥拉",
+        "champion": "Samira",
+        "title": "沙漠玫瑰",
+        "date": "2024-06-22T16:32:00.000Z",
+        "screenshot": "7cf4ce53-0fdf-438b-a1c6-55f5004c4171.png",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240622-Samira.png",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 13,
+        "heroId": "777",
+        "name": "永恩",
+        "champion": "Yone",
+        "title": "封魔剑魂",
+        "date": "2024-06-10T16:32:00.000Z",
+        "screenshot": "d3aa9946-525a-4b94-9c52-fcf29b8e328c.png",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240610-Yone.png",
+        "map": "嚎哭深渊"
+      }
+    ],
+    "pagination": {
+      "page": 2,
+      "limit": 20,
+      "total": 133,
+      "totalPages": 7
+    }
+  }
+}
