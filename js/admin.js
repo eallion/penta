@@ -3,8 +3,9 @@ const PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAAL
 function adminApp() {
   return {
     page: 'login',
-    token: sessionStorage.getItem('penta_token') || '',
-    password: '',
+    setupRequired: false,
+    currentUser: null,
+    auth: { username: '', password: '', code: '', step: 'password' },
     loggingIn: false,
     loginError: '',
     tab: 'pentas',
@@ -25,28 +26,68 @@ function adminApp() {
     uploadError: '',
     turnstile: { configured: false, enabled: false, siteKey: '' },
     passwords: { current: '', next: '' },
+    account: { totpEnabled: false, passkeyCount: 0 },
+    totpSetup: null,
+    totpDisablePassword: '',
+    recoveryCodes: [],
+    accountBusy: false,
+    accountError: '',
+    passkeySupported: false,
+    passkeys: [],
+    passkeyError: '',
+    users: [],
+    newUser: { username: '', password: '' },
+    userBusy: false,
+    userError: '',
     toast: { show: false, message: '', type: 'ok' },
     _toastTimer: null,
 
-    init() {
-      if (this.token) this.showAdmin();
+    async init() {
+      this.passkeySupported = await this.checkPasskeySupport();
+      await this.checkStatus();
+    },
+
+    async checkPasskeySupport() {
+      try {
+        const mod = await import('/js/vendor/simplewebauthn.esm.min.js');
+        return mod.browserSupportsWebAuthn();
+      } catch {
+        return false;
+      }
+    },
+
+    async checkStatus() {
+      try {
+        const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
+        const data = await res.json().catch(() => ({}));
+        this.setupRequired = !!data.setupRequired;
+        if (data.authenticated && data.user) {
+          this.currentUser = data.user;
+          this.showAdmin();
+        } else {
+          this.page = 'login';
+        }
+      } catch {
+        this.page = 'login';
+      }
     },
 
     async api(path, options = {}) {
       const headers = { ...(options.headers || {}) };
-      if (this.token) headers.Authorization = `Bearer ${this.token}`;
       let body = options.body;
       if (body && typeof body !== 'string') {
         headers['Content-Type'] = 'application/json';
         body = JSON.stringify(body);
       }
-      const res = await fetch(path, { ...options, headers, body });
-      if (res.status === 401 && path !== '/api/admin/login') {
+      const res = await fetch(path, { ...options, headers, body, credentials: 'same-origin' });
+      if (res.status === 401 && !path.startsWith('/api/auth/')) {
         this.logout();
         throw new Error('Session expired');
       }
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) {
+        throw new Error(typeof data.error === 'string' ? data.error : `HTTP ${res.status}`);
+      }
       return data;
     },
 
@@ -55,16 +96,24 @@ function adminApp() {
       this.loggingIn = true;
       this.loginError = '';
       try {
-        const res = await fetch('/api/admin/login', {
+        const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password: this.password }),
+          credentials: 'same-origin',
+          body: JSON.stringify({ username: this.auth.username.trim(), password: this.auth.password }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error === 'unauthorized' ? 'Wrong password' : data.error || 'Login failed');
-        this.token = data.token;
-        sessionStorage.setItem('penta_token', data.token);
-        this.password = '';
+        if (!res.ok) {
+          throw new Error(data.error === 'invalid credentials' ? 'Wrong username or password' : data.error || 'Login failed');
+        }
+        if (data.requires2fa) {
+          this.auth.step = '2fa';
+          this.auth.code = '';
+          this.auth.password = '';
+          return;
+        }
+        this.currentUser = data.user;
+        this.auth.password = '';
         this.showAdmin();
       } catch (e) {
         this.loginError = e.message;
@@ -73,14 +122,123 @@ function adminApp() {
       }
     },
 
-    logout() {
-      this.token = '';
-      sessionStorage.removeItem('penta_token');
+    async verify2fa() {
+      if (this.loggingIn) return;
+      this.loggingIn = true;
+      this.loginError = '';
+      try {
+        const res = await fetch('/api/auth/2fa/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ code: this.auth.code.trim() }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (data.error === '2fa challenge expired' || data.error === 'too many attempts') {
+            this.auth.step = 'password';
+          }
+          throw new Error(data.error === 'invalid code' ? 'Invalid authentication code' : data.error || 'Verification failed');
+        }
+        this.currentUser = data.user;
+        this.auth.code = '';
+        this.auth.step = 'password';
+        this.showAdmin();
+      } catch (e) {
+        this.loginError = e.message;
+      } finally {
+        this.loggingIn = false;
+      }
+    },
+
+    async loginWithPasskey() {
+      if (this.loggingIn) return;
+      this.loggingIn = true;
+      this.loginError = '';
+      try {
+        const mod = await import('/js/vendor/simplewebauthn.esm.min.js');
+        if (!mod.browserSupportsWebAuthn()) throw new Error('Passkeys are not supported in this browser');
+        const optionsRes = await fetch('/api/auth/passkey/options', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ username: this.auth.username.trim() }),
+        });
+        const options = await optionsRes.json().catch(() => ({}));
+        if (!optionsRes.ok) throw new Error(options.error || 'Passkey login failed');
+        const { challengeId, ...optionsJSON } = options;
+        const assertion = await mod.startAuthentication({ optionsJSON });
+        const verifyRes = await fetch('/api/auth/passkey/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ challengeId, response: assertion }),
+        });
+        const data = await verifyRes.json().catch(() => ({}));
+        if (!verifyRes.ok) throw new Error(data.error || 'Passkey login failed');
+        this.currentUser = data.user;
+        this.auth.password = '';
+        this.showAdmin();
+      } catch (e) {
+        this.loginError = e.message || 'Passkey login failed';
+      } finally {
+        this.loggingIn = false;
+      }
+    },
+
+    async setupAccount() {
+      if (this.loggingIn) return;
+      this.loggingIn = true;
+      this.loginError = '';
+      try {
+        const res = await fetch('/api/auth/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ username: this.auth.username.trim(), password: this.auth.password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Setup failed');
+        this.currentUser = data.user;
+        this.setupRequired = false;
+        this.auth.password = '';
+        this.showAdmin();
+      } catch (e) {
+        this.loginError = e.message;
+      } finally {
+        this.loggingIn = false;
+      }
+    },
+
+    async logout() {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      } catch {
+        // ignore network errors while logging out
+      }
+      for (const url of Object.values(this.blobUrls)) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignore
+        }
+      }
+      this.currentUser = null;
       this.page = 'login';
       this.pentas = [];
       this.privateIds = [];
+      this.blobUrls = {};
       this.modalOpen = false;
       this.tab = 'pentas';
+      this.auth.step = 'password';
+      this.auth.password = '';
+      this.auth.code = '';
+      this.loginError = '';
+      this.totpSetup = null;
+      this.recoveryCodes = [];
+      this.passkeys = [];
+      this.users = [];
+      await this.checkStatus();
     },
 
     showAdmin() {
@@ -112,7 +270,7 @@ function adminApp() {
 
     async fetchBlobUrl(url) {
       if (this.blobUrls[url]) return this.blobUrls[url];
-      const res = await fetch(url, { headers: { Authorization: `Bearer ${this.token}` } });
+      const res = await fetch(url, { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const objectUrl = URL.createObjectURL(await res.blob());
       this.blobUrls = { ...this.blobUrls, [url]: objectUrl };
@@ -365,17 +523,199 @@ function adminApp() {
       }
     },
 
+    async loadAccount() {
+      this.accountError = '';
+      this.passkeyError = '';
+      try {
+        const data = await this.api('/api/admin/me');
+        this.currentUser = data.user;
+        this.account = { totpEnabled: !!data.totpEnabled, passkeyCount: data.passkeyCount || 0 };
+        await this.loadPasskeys();
+      } catch (e) {
+        this.accountError = e.message;
+      }
+    },
+
+    async loadPasskeys() {
+      try {
+        this.passkeys = await this.api('/api/admin/account/passkeys');
+        this.account.passkeyCount = this.passkeys.length;
+      } catch (e) {
+        this.passkeyError = e.message;
+      }
+    },
+
+    async startTotpSetup() {
+      this.accountError = '';
+      this.accountBusy = true;
+      try {
+        const data = await this.api('/api/admin/account/2fa/setup', { method: 'POST' });
+        this.totpSetup = { ...data, code: '' };
+        this.recoveryCodes = [];
+      } catch (e) {
+        this.accountError = e.message;
+      } finally {
+        this.accountBusy = false;
+      }
+    },
+
+    async enableTotp() {
+      if (!this.totpSetup?.code) {
+        this.accountError = 'Enter the 6-digit code';
+        return;
+      }
+      this.accountError = '';
+      this.accountBusy = true;
+      try {
+        const data = await this.api('/api/admin/account/2fa/enable', {
+          method: 'POST',
+          body: { code: this.totpSetup.code.trim() },
+        });
+        this.recoveryCodes = data.recoveryCodes || [];
+        this.totpSetup = null;
+        this.account.totpEnabled = true;
+        this.notify('2FA enabled');
+      } catch (e) {
+        this.accountError = e.message;
+      } finally {
+        this.accountBusy = false;
+      }
+    },
+
+    async disableTotp() {
+      if (!this.totpDisablePassword) {
+        this.accountError = 'Enter your current password';
+        return;
+      }
+      this.accountError = '';
+      this.accountBusy = true;
+      try {
+        await this.api('/api/admin/account/2fa/disable', {
+          method: 'POST',
+          body: { password: this.totpDisablePassword },
+        });
+        this.totpDisablePassword = '';
+        this.account.totpEnabled = false;
+        this.recoveryCodes = [];
+        this.notify('2FA disabled');
+      } catch (e) {
+        this.accountError = e.message;
+      } finally {
+        this.accountBusy = false;
+      }
+    },
+
+    async copyRecoveryCodes() {
+      try {
+        await navigator.clipboard.writeText(this.recoveryCodes.join('\n'));
+        this.notify('Recovery codes copied');
+      } catch {
+        this.notify('Copy failed', 'error');
+      }
+    },
+
+    async addPasskey() {
+      this.passkeyError = '';
+      this.accountBusy = true;
+      try {
+        const mod = await import('/js/vendor/simplewebauthn.esm.min.js');
+        if (!mod.browserSupportsWebAuthn()) throw new Error('Passkeys are not supported in this browser');
+        const options = await this.api('/api/admin/account/passkeys/options', { method: 'POST' });
+        const { challengeId, ...optionsJSON } = options;
+        const name = prompt('Passkey name', 'My passkey') || 'Passkey';
+        const registration = await mod.startRegistration({ optionsJSON });
+        await this.api('/api/admin/account/passkeys/verify', {
+          method: 'POST',
+          body: { challengeId, response: registration, name },
+        });
+        this.notify('Passkey added');
+        await this.loadPasskeys();
+      } catch (e) {
+        this.passkeyError = e.message || 'Passkey registration failed';
+      } finally {
+        this.accountBusy = false;
+      }
+    },
+
+    async deletePasskey(p) {
+      if (!confirm(`Delete passkey "${p.name}"?`)) return;
+      this.passkeyError = '';
+      try {
+        await this.api(`/api/admin/account/passkeys/${p.id}`, { method: 'DELETE' });
+        this.passkeys = this.passkeys.filter((x) => x.id !== p.id);
+        this.account.passkeyCount = this.passkeys.length;
+        this.notify('Passkey deleted');
+      } catch (e) {
+        this.passkeyError = e.message;
+      }
+    },
+
+    async loadUsers() {
+      this.userError = '';
+      try {
+        this.users = await this.api('/api/admin/users');
+      } catch (e) {
+        this.userError = e.message;
+      }
+    },
+
+    async createUser() {
+      if (this.userBusy) return;
+      this.userError = '';
+      this.userBusy = true;
+      try {
+        await this.api('/api/admin/users', {
+          method: 'POST',
+          body: { username: this.newUser.username.trim(), password: this.newUser.password },
+        });
+        this.newUser = { username: '', password: '' };
+        await this.loadUsers();
+        this.notify('User added');
+      } catch (e) {
+        this.userError = e.message;
+      } finally {
+        this.userBusy = false;
+      }
+    },
+
+    async resetUserPassword(u) {
+      const password = prompt(`New password for ${u.username} (min 8 characters)`);
+      if (!password) return;
+      this.userError = '';
+      try {
+        await this.api(`/api/admin/users/${u.id}/password`, {
+          method: 'PUT',
+          body: { newPassword: password },
+        });
+        this.notify(`Password reset for ${u.username}`);
+      } catch (e) {
+        this.userError = e.message;
+      }
+    },
+
+    async deleteUser(u) {
+      if (!confirm(`Delete user ${u.username}?`)) return;
+      this.userError = '';
+      try {
+        await this.api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+        this.users = this.users.filter((x) => x.id !== u.id);
+        this.notify('User deleted');
+      } catch (e) {
+        this.userError = e.message;
+      }
+    },
+
     async changePassword() {
       if (!this.passwords.current || !this.passwords.next) {
         this.notify('Please fill in both password fields', 'error');
         return;
       }
-      if (this.passwords.next.length < 4) {
-        this.notify('New password must be at least 4 characters', 'error');
+      if (this.passwords.next.length < 8) {
+        this.notify('New password must be at least 8 characters', 'error');
         return;
       }
       try {
-        await this.api('/api/admin/config/password', {
+        await this.api('/api/admin/account/password', {
           method: 'PUT',
           body: { currentPassword: this.passwords.current, newPassword: this.passwords.next },
         });

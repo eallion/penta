@@ -232,6 +232,18 @@ class Query {
         if (this.table === 'penta_settings' && table.some((existing) => existing.key === row.key)) {
           return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
         }
+        if (this.table === 'penta_users' && table.some((existing) => existing.username === row.username)) {
+          return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+        }
+        if (this.table === 'penta_passkeys' && table.some((existing) => existing.credential_id === row.credential_id)) {
+          return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+        }
+        if (this.table === 'penta_sessions' && table.some((existing) => existing.token_hash === row.token_hash)) {
+          return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+        }
+        if (this.table === 'penta_login_challenges' && table.some((existing) => existing.token_hash === row.token_hash)) {
+          return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+        }
         if (this.table === 'penta_pentas' && row.created_at === undefined) {
           row.created_at = new Date().toISOString();
         }
@@ -255,6 +267,13 @@ class Query {
       const rows = this.matchingRows();
       const remaining = table.filter((row) => !rows.includes(row));
       this.db.tables[this.table] = remaining;
+      if (this.table === 'penta_users') {
+        for (const user of rows) {
+          for (const related of ['penta_sessions', 'penta_passkeys', 'penta_recovery_codes', 'penta_login_challenges', 'penta_webauthn_challenges']) {
+            this.db.tables[related] = this.db.tables[related].filter((row) => row.user_id !== user.id);
+          }
+        }
+      }
       return this.hasSelect ? this.finishSelect(rows) : { data: [], error: null };
     }
 
@@ -295,6 +314,12 @@ export class MemoryDb {
         value: clone(value),
         updated_at: new Date().toISOString(),
       })),
+      penta_users: [],
+      penta_sessions: [],
+      penta_login_challenges: [],
+      penta_webauthn_challenges: [],
+      penta_passkeys: [],
+      penta_recovery_codes: [],
     };
     this.sequence = sequence;
   }

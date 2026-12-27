@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApiApp } from '../lib/app.js';
 import { handleImageRequest } from '../lib/images.js';
-import { sha256Hex } from '../lib/auth.js';
+import { createUser } from '../lib/accounts.js';
 import { toRow } from '../lib/data.js';
 import { MemoryDb } from './mock-pg.mjs';
 import { MemoryBlob } from './mock-blob.mjs';
@@ -18,7 +18,6 @@ const records = fixture('pentas-all-desc').body.data.slice().sort((a, b) => a.id
 const db = new MemoryDb({
   pentas: records.map((record) => toRow(record, true)),
   settings: {
-    admin: { tokenValue: 'test-token', passwordHash: await sha256Hex('test') },
     turnstile: process.env.TURNSTILE_KEY
       ? { enabled: true, siteKey: process.env.TURNSTILE_KEY }
       : { enabled: false, siteKey: '' },
@@ -28,6 +27,7 @@ const db = new MemoryDb({
   },
   sequence: 134,
 });
+await createUser(db, { username: 'admin', password: 'test1234' });
 
 const blob = new MemoryBlob();
 blob.createUploadUrl = async (key, options = {}) => ({

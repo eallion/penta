@@ -1,18 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { TOTP, Secret } from 'otpauth';
 import { createApiApp } from '../lib/app.js';
 import { handleImageRequest } from '../lib/images.js';
-import { sha256Hex } from '../lib/auth.js';
+import { createUser, getPasskeysByUser, getUserByUsername } from '../lib/accounts.js';
+import { sha256Hex, verifyPassword } from '../lib/crypto.js';
 import { toRow, getPrivateIds } from '../lib/data.js';
-import { getAdminConfig, setSetting } from '../lib/settings.js';
+import { setSetting } from '../lib/settings.js';
 import { MemoryDb } from './mock-pg.mjs';
 import { MemoryBlob } from './mock-blob.mjs';
 
 const fixturesDir = new URL('./fixtures/', import.meta.url);
 const fixture = (name) => JSON.parse(fs.readFileSync(new URL(`${name}.json`, fixturesDir), 'utf8'));
 const allRecords = fixture('pentas-all-desc').body.data.slice().sort((a, b) => a.id - b.id);
-const TOKEN = 'test-admin-token';
+const ADMIN_PASSWORD = 'secret123';
+
+function getSetCookies(res) {
+  if (typeof res.headers.getSetCookie === 'function') return res.headers.getSetCookie();
+  const raw = res.headers.get('set-cookie');
+  return raw ? [raw] : [];
+}
+
+function getCookieFromResponse(res, name) {
+  for (const cookie of getSetCookies(res)) {
+    const [pair] = cookie.split(';');
+    const idx = pair.indexOf('=');
+    if (idx > 0 && pair.slice(0, idx).trim() === name) return pair.slice(idx + 1).trim();
+  }
+  return '';
+}
+
+function cookieHeader(name, value) {
+  return { Cookie: `${name}=${value}` };
+}
 
 async function setup(overrides = {}) {
   const privateIds = new Set(overrides.privateIds || []);
@@ -20,7 +41,6 @@ async function setup(overrides = {}) {
   const db = new MemoryDb({
     pentas,
     settings: {
-      admin: { tokenValue: TOKEN, passwordHash: await sha256Hex('secret') },
       turnstile: { enabled: false, siteKey: 'kv-site-key' },
       champions: {
         64: { id: 'LeeSin', name: 'Lee Sin', nameZh: '盲僧', title: 'the Blind Monk', titleZh: '李青' },
@@ -36,8 +56,22 @@ async function setup(overrides = {}) {
     const request = new Request(`http://localhost${path}`, init);
     return handleImageRequest(request, {}, { db, blob });
   };
-  const auth = { Authorization: `Bearer ${TOKEN}` };
-  return { db, blob, app, call, callImage, auth };
+  const adminUser = await createUser(db, { username: 'admin', password: ADMIN_PASSWORD });
+  const login = async (username = 'admin', password = ADMIN_PASSWORD, env = undefined) => {
+    const res = await app.request(
+      'http://localhost/api/auth/login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      },
+      env
+    );
+    return { res, cookie: getCookieFromResponse(res, 'penta_session') };
+  };
+  const { cookie } = await login();
+  const auth = cookieHeader('penta_session', cookie);
+  return { db, blob, app, call, callImage, auth, adminUser, login };
 }
 
 test('public API responses match the live production fixtures', async () => {
@@ -120,47 +154,70 @@ test('private records are hidden from every public endpoint', async () => {
   assert.deepEqual(await getPrivateIds(db), [70, 134]);
 });
 
-test('admin auth: login, token verification and env password override', async () => {
-  const { call, auth } = await setup();
+test('admin auth: login, session cookie, env password override and origin check', async () => {
+  const { call, auth, app, db } = await setup();
   const unauth = await call('/api/admin/pentas');
   assert.equal(unauth.status, 401);
   assert.equal(unauth.headers.get('cache-control'), 'no-store');
-  assert.equal((await call('/api/admin/pentas', { headers: { Authorization: 'Bearer nope' } })).status, 401);
+  assert.equal((await call('/api/admin/pentas', { headers: { Cookie: 'penta_session=nope' } })).status, 401);
 
-  const badLogin = await call('/api/admin/login', {
+  const badLogin = await call('/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: 'wrong' }),
+    body: JSON.stringify({ username: 'admin', password: 'wrong' }),
   });
   assert.equal(badLogin.status, 401);
-  assert.deepEqual(await badLogin.json(), { error: 'unauthorized' });
+  assert.deepEqual(await badLogin.json(), { error: 'invalid credentials' });
 
-  const login = await call('/api/admin/login', {
+  const badOrigin = await call('/api/auth/login', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: 'secret' }),
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  assert.equal(badOrigin.status, 403);
+  assert.deepEqual(await badOrigin.json(), { error: 'forbidden origin' });
+
+  const login = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
   });
   assert.equal(login.status, 200);
-  assert.deepEqual(await login.json(), { token: TOKEN });
+  assert.equal(login.headers.get('cache-control'), 'no-store');
+  const cookie = getCookieFromResponse(login, 'penta_session');
+  assert.ok(cookie);
+  const loginBody = await login.json();
+  assert.equal(loginBody.user.username, 'admin');
 
-  const envApp = createApiApp({
-    db: new MemoryDb({ pentas: [] }),
-    blob: new MemoryBlob(),
-  });
-  const envLogin = await envApp.request('http://localhost/api/admin/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: 'from-env' }),
-  }, { ADMIN_PASSWORD: 'from-env' });
+  const me = await call('/api/admin/me', { headers: cookieHeader('penta_session', cookie) });
+  assert.equal(me.status, 200);
+  assert.equal((await me.json()).user.username, 'admin');
+
+  const envDb = new MemoryDb({ pentas: [] });
+  await createUser(envDb, { username: 'admin', password: 'storedpass123' });
+  const envApp = createApiApp({ db: envDb, blob: new MemoryBlob() });
+  const envLogin = await envApp.request(
+    'http://localhost/api/auth/login',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'from-env' }),
+    },
+    { ADMIN_PASSWORD: 'from-env' }
+  );
   assert.equal(envLogin.status, 200);
-  const { token } = await envLogin.json();
-  assert.ok(token);
-  const after = await envApp.request('http://localhost/api/admin/pentas', { headers: { Authorization: `Bearer ${token}` } }, { ADMIN_PASSWORD: 'from-env' });
+  const envCookie = getCookieFromResponse(envLogin, 'penta_session');
+  const after = await envApp.request(
+    'http://localhost/api/admin/me',
+    { headers: cookieHeader('penta_session', envCookie) },
+    { ADMIN_PASSWORD: 'from-env' }
+  );
   assert.equal(after.status, 200);
 
   const list = await call('/api/admin/pentas', { headers: auth });
   assert.equal(list.status, 200);
   assert.equal((await list.json()).length, 133);
+  assert.ok(db);
 });
 
 test('admin CRUD keeps the existing record shape and handles visibility', async () => {
@@ -321,45 +378,47 @@ test('turnstile config and password change keep existing behavior', async () => 
   assert.deepEqual(await saved.json(), { success: true });
   assert.deepEqual(await (await call('/api/config/turnstile')).json(), { siteKey: 'new-key' });
 
-  const wrong = await call('/api/admin/config/password', {
+  const wrong = await call('/api/admin/account/password', {
     method: 'PUT',
     headers: { ...auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ currentPassword: 'nope', newPassword: 'newpass' }),
+    body: JSON.stringify({ currentPassword: 'nope', newPassword: 'newpass123' }),
   });
   assert.equal(wrong.status, 403);
   assert.deepEqual(await wrong.json(), { error: 'current password is wrong' });
 
-  const short = await call('/api/admin/config/password', {
+  const short = await call('/api/admin/account/password', {
     method: 'PUT',
     headers: { ...auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ currentPassword: 'secret', newPassword: 'abc' }),
+    body: JSON.stringify({ currentPassword: ADMIN_PASSWORD, newPassword: 'abc' }),
   });
   assert.equal(short.status, 400);
 
-  const changed = await call('/api/admin/config/password', {
+  const changed = await call('/api/admin/account/password', {
     method: 'PUT',
     headers: { ...auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ currentPassword: 'secret', newPassword: 'newpass' }),
+    body: JSON.stringify({ currentPassword: ADMIN_PASSWORD, newPassword: 'newpass123' }),
   });
   assert.equal(changed.status, 200);
   assert.deepEqual(await changed.json(), { ok: true });
-  assert.equal((await getAdminConfig(db)).passwordHash, await sha256Hex('newpass'));
+  const user = await getUserByUsername(db, 'admin');
+  assert.equal((await verifyPassword('newpass123', user.password_hash)).valid, true);
+  assert.equal((await verifyPassword('newpass123', user.password_hash)).needsRehash, false);
 
-  const oldLogin = await call('/api/admin/login', {
+  const oldLogin = await call('/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: 'secret' }),
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
   });
   assert.equal(oldLogin.status, 401);
-  const newLogin = await call('/api/admin/login', {
+  const newLogin = await call('/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: 'newpass' }),
+    body: JSON.stringify({ username: 'admin', password: 'newpass123' }),
   });
   assert.equal(newLogin.status, 200);
 });
 
-test('turnstile site key falls back to env when KV has no override', async () => {
+test('turnstile site key falls back to env when settings have no override', async () => {
   const db = new MemoryDb({ pentas: [] });
   const app = createApiApp({ db, blob: new MemoryBlob() });
   const res = await app.request('http://localhost/api/config/turnstile', {}, { TURNSTILE_SITE_KEY: 'env-key' });
@@ -372,4 +431,286 @@ test('turnstile site key falls back to env when KV has no override', async () =>
   await setSetting(db, 'turnstile', { enabled: false, siteKey: 'kv-key' });
   const res3 = await app.request('http://localhost/api/config/turnstile', {}, { TURNSTILE_SITE_KEY: 'env-key' });
   assert.deepEqual(await res3.json(), { siteKey: '' });
+});
+
+test('account setup, session cookie and logout', async () => {
+  const db = new MemoryDb({ pentas: [] });
+  const app = createApiApp({ db, blob: new MemoryBlob() });
+  const call = (path, init = {}) => app.request(`http://localhost${path}`, init);
+
+  const status = await call('/api/auth/status');
+  assert.deepEqual(await status.json(), { authenticated: false, setupRequired: true });
+
+  const setupRes = await call('/api/auth/setup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'owner', password: 'password123' }),
+  });
+  assert.equal(setupRes.status, 200);
+  const setupBody = await setupRes.json();
+  assert.equal(setupBody.user.username, 'owner');
+  const cookie = getCookieFromResponse(setupRes, 'penta_session');
+  assert.ok(cookie);
+
+  const secondSetup = await call('/api/auth/setup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'other', password: 'password123' }),
+  });
+  assert.equal(secondSetup.status, 409);
+
+  const me = await call('/api/admin/me', { headers: cookieHeader('penta_session', cookie) });
+  assert.equal(me.status, 200);
+  assert.equal((await me.json()).user.username, 'owner');
+
+  const logout = await call('/api/auth/logout', { method: 'POST', headers: cookieHeader('penta_session', cookie) });
+  assert.equal(logout.status, 200);
+  assert.deepEqual(await logout.json(), { ok: true });
+  assert.equal((await call('/api/admin/me', { headers: cookieHeader('penta_session', cookie) })).status, 401);
+
+  const statusAfter = await call('/api/auth/status');
+  assert.deepEqual(await statusAfter.json(), { authenticated: false, setupRequired: false });
+});
+
+test('2FA setup, TOTP login, recovery codes and replay protection', async () => {
+  const { call, auth, db } = await setup();
+
+  const setupRes = await call('/api/admin/account/2fa/setup', { method: 'POST', headers: auth });
+  assert.equal(setupRes.status, 200);
+  const setupBody = await setupRes.json();
+  assert.match(setupBody.secret, /^[A-Z2-7]+$/);
+  assert.match(setupBody.otpauthUrl, /^otpauth:\/\/totp\//);
+  assert.match(setupBody.qrDataUrl, /^data:image\/png;base64,/);
+
+  const secret = Secret.fromBase32(setupBody.secret);
+  const enableCode = TOTP.generate({ secret });
+  const enableRes = await call('/api/admin/account/2fa/enable', {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: enableCode }),
+  });
+  assert.equal(enableRes.status, 200);
+  const { recoveryCodes } = await enableRes.json();
+  assert.equal(recoveryCodes.length, 8);
+  for (const code of recoveryCodes) assert.match(code, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+
+  await call('/api/auth/logout', { method: 'POST', headers: auth });
+
+  const passwordLogin = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  assert.equal(passwordLogin.status, 200);
+  assert.deepEqual(await passwordLogin.json(), { requires2fa: true });
+  const challengeCookie = getCookieFromResponse(passwordLogin, 'penta_2fa');
+  assert.ok(challengeCookie);
+
+  const wrongCode = await call('/api/auth/2fa/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...cookieHeader('penta_2fa', challengeCookie) },
+    body: JSON.stringify({ code: '000000' }),
+  });
+  assert.equal(wrongCode.status, 401);
+  assert.deepEqual(await wrongCode.json(), { error: 'invalid code' });
+
+  const nextCode = TOTP.generate({ secret, timestamp: Date.now() + 30000 });
+  const verified = await call('/api/auth/2fa/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...cookieHeader('penta_2fa', challengeCookie) },
+    body: JSON.stringify({ code: nextCode }),
+  });
+  assert.equal(verified.status, 200);
+  const sessionCookie = getCookieFromResponse(verified, 'penta_session');
+  assert.ok(sessionCookie);
+  const me = await call('/api/admin/me', { headers: cookieHeader('penta_session', sessionCookie) });
+  assert.equal(me.status, 200);
+  assert.equal((await me.json()).totpEnabled, true);
+
+  await call('/api/auth/logout', { method: 'POST', headers: cookieHeader('penta_session', sessionCookie) });
+  const replayLogin = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  const replayChallenge = getCookieFromResponse(replayLogin, 'penta_2fa');
+  const replay = await call('/api/auth/2fa/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...cookieHeader('penta_2fa', replayChallenge) },
+    body: JSON.stringify({ code: nextCode }),
+  });
+  assert.equal(replay.status, 401);
+
+  const recoveryLogin = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  const recoveryChallenge = getCookieFromResponse(recoveryLogin, 'penta_2fa');
+  const recoveryVerify = await call('/api/auth/2fa/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...cookieHeader('penta_2fa', recoveryChallenge) },
+    body: JSON.stringify({ code: recoveryCodes[0] }),
+  });
+  assert.equal(recoveryVerify.status, 200);
+  const recoverySession = getCookieFromResponse(recoveryVerify, 'penta_session');
+  assert.ok(recoverySession);
+
+  const reuseLogin = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  const reuseChallenge = getCookieFromResponse(reuseLogin, 'penta_2fa');
+  const reuse = await call('/api/auth/2fa/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...cookieHeader('penta_2fa', reuseChallenge) },
+    body: JSON.stringify({ code: recoveryCodes[0] }),
+  });
+  assert.equal(reuse.status, 401);
+
+  const disable = await call('/api/admin/account/2fa/disable', {
+    method: 'POST',
+    headers: { ...cookieHeader('penta_session', recoverySession), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: ADMIN_PASSWORD }),
+  });
+  assert.equal(disable.status, 200);
+  const plainLogin = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  assert.equal(plainLogin.status, 200);
+  assert.equal((await plainLogin.json()).user.username, 'admin');
+  assert.ok(db);
+});
+
+test('passkey options and account passkey management', async () => {
+  const { call, auth, db, adminUser } = await setup();
+
+  const optionsRes = await call('/api/admin/account/passkeys/options', { method: 'POST', headers: auth });
+  assert.equal(optionsRes.status, 200);
+  const options = await optionsRes.json();
+  assert.ok(options.challenge);
+  assert.ok(options.challengeId);
+  assert.equal(options.rp.id, 'localhost');
+  assert.ok(options.user.id);
+
+  const list = await call('/api/admin/account/passkeys', { headers: auth });
+  assert.deepEqual(await list.json(), []);
+
+  const invalid = await call('/api/admin/account/passkeys/verify', {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ challengeId: options.challengeId, response: { id: 'bad' }, name: 'Test' }),
+  });
+  assert.equal(invalid.status, 400);
+
+  const authOptions = await call('/api/auth/passkey/options', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(authOptions.status, 200);
+  const authOptionsBody = await authOptions.json();
+  assert.ok(authOptionsBody.challenge);
+  assert.ok(authOptionsBody.challengeId);
+  assert.equal(authOptionsBody.rpId, 'localhost');
+
+  const unknownUser = await call('/api/auth/passkey/options', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'nobody' }),
+  });
+  assert.equal(unknownUser.status, 400);
+
+  const passkeyId = crypto.randomUUID();
+  await db.from('penta_passkeys').insert({
+    id: passkeyId,
+    user_id: adminUser.id,
+    credential_id: 'cred-1',
+    public_key: 'pk',
+    counter: 0,
+    transports: ['internal'],
+    name: 'Test key',
+  });
+  const listWithPasskey = await call('/api/admin/account/passkeys', { headers: auth });
+  const passkeys = await listWithPasskey.json();
+  assert.equal(passkeys.length, 1);
+  assert.equal(passkeys[0].name, 'Test key');
+  assert.deepEqual(passkeys[0].transports, ['internal']);
+  assert.equal((await getPasskeysByUser(db, adminUser.id)).length, 1);
+
+  const deleted = await call(`/api/admin/account/passkeys/${passkeyId}`, { method: 'DELETE', headers: auth });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await (await call('/api/admin/account/passkeys', { headers: auth })).json(), []);
+});
+
+test('user management: create, list, reset password and delete', async () => {
+  const { call, auth, db, adminUser } = await setup();
+
+  const created = await call('/api/admin/users', {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'Editor', password: 'password123' }),
+  });
+  assert.equal(created.status, 201);
+  const editor = await created.json();
+  assert.equal(editor.username, 'editor');
+
+  const list = await call('/api/admin/users', { headers: auth });
+  const users = await list.json();
+  assert.equal(users.length, 2);
+  const editorRow = users.find((u) => u.id === editor.id);
+  assert.equal(editorRow.passkeyCount, 0);
+  assert.equal(editorRow.totpEnabled, false);
+
+  const reset = await call(`/api/admin/users/${editor.id}/password`, {
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ newPassword: 'newpass456' }),
+  });
+  assert.equal(reset.status, 200);
+
+  const oldLogin = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'editor', password: 'password123' }),
+  });
+  assert.equal(oldLogin.status, 401);
+  const newLogin = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'editor', password: 'newpass456' }),
+  });
+  assert.equal(newLogin.status, 200);
+
+  const deleteSelf = await call(`/api/admin/users/${adminUser.id}`, { method: 'DELETE', headers: auth });
+  assert.equal(deleteSelf.status, 400);
+  assert.deepEqual(await deleteSelf.json(), { error: 'cannot delete current user' });
+
+  const deleted = await call(`/api/admin/users/${editor.id}`, { method: 'DELETE', headers: auth });
+  assert.equal(deleted.status, 200);
+  assert.equal((await (await call('/api/admin/users', { headers: auth })).json()).length, 1);
+  assert.equal((await db.from('penta_users').select('id').eq('id', editor.id)).data.length, 0);
+});
+
+test('legacy sha256 admin password upgrades to scrypt on login', async () => {
+  const db = new MemoryDb({ pentas: [] });
+  const app = createApiApp({ db, blob: new MemoryBlob() });
+  await db.from('penta_users').insert({
+    id: crypto.randomUUID(),
+    username: 'admin',
+    password_hash: `sha256$${await sha256Hex('legacy-pass')}`,
+    role: 'admin',
+  });
+  const res = await app.request('http://localhost/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'legacy-pass' }),
+  });
+  assert.equal(res.status, 200);
+  const user = await getUserByUsername(db, 'admin');
+  assert.match(user.password_hash, /^scrypt\$/);
+  assert.equal((await verifyPassword('legacy-pass', user.password_hash)).valid, true);
 });
