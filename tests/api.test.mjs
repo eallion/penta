@@ -189,6 +189,14 @@ test('admin auth: login, session cookie, env password override and origin check'
   const loginBody = await login.json();
   assert.equal(loginBody.user.username, 'admin');
 
+  const pagesLogin = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://penta.example.com', 'eo-pages-host': 'penta.example.com' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  assert.equal(pagesLogin.status, 200);
+  assert.match(pagesLogin.headers.get('set-cookie'), /Secure/);
+
   const me = await call('/api/admin/me', { headers: cookieHeader('penta_session', cookie) });
   assert.equal(me.status, 200);
   assert.equal((await me.json()).user.username, 'admin');
@@ -303,6 +311,11 @@ test('upload token, Blob image serving and private image access control', async 
   assert.equal(token.url, `http://localhost/img/${token.key}`);
   assert.equal(token.uploadUrl, `https://upload.test/${token.key}?type=image%2Fpng`);
   assert.ok(token.expires > Math.floor(Date.now() / 1000));
+
+  const publicToken = await (await call('/api/admin/upload-token?key=20261201-Ahri&content-type=image/png', {
+    headers: { ...auth, 'eo-pages-host': 'penta.example.com' },
+  })).json();
+  assert.match(publicToken.url, /^https:\/\/penta\.example\.com\/img\//);
 
   const jpeg = await (await call('/api/admin/upload-token?key=20261201-Ahri.jpg&content-type=image/jpeg', { headers: auth })).json();
   assert.match(jpeg.key, /^images\/20261201-Ahri-[0-9a-f]{8}\.jpg$/);
