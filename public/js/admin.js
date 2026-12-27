@@ -1,7 +1,12 @@
 const PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const I18N = window.PentaI18n || {
+  t: (key) => key,
+  getLang: () => 'en',
+};
 
 function adminApp() {
   return {
+    lang: I18N.getLang(),
     page: 'login',
     setupRequired: false,
     currentUser: null,
@@ -24,7 +29,22 @@ function adminApp() {
     uploading: false,
     uploaded: false,
     uploadError: '',
-    turnstile: { configured: false, enabled: false, siteKey: '' },
+    turnstile: { configured: false, enabled: false, siteKey: '', secretKey: '', hasSecret: false, clearSecret: false },
+    apiSettings: { configured: false, enabled: false, keyPrefix: '', hasKey: false, bypassTurnstile: true, newKey: '' },
+    s3: {
+      configured: false,
+      enabled: false,
+      endpoint: '',
+      region: 'auto',
+      bucket: '',
+      accessKeyId: '',
+      secretAccessKey: '',
+      publicBaseUrl: '',
+      prefix: 'images/',
+      forcePathStyle: true,
+      hasSecret: false,
+      clearSecret: false,
+    },
     passwords: { current: '', next: '' },
     account: { totpEnabled: false, passkeyCount: 0 },
     totpSetup: null,
@@ -44,7 +64,59 @@ function adminApp() {
     dialog: { open: false, type: 'confirm', title: '', message: '', label: '', value: '', placeholder: '', inputType: 'text', confirmLabel: 'Confirm', danger: false },
     _dialogResolve: null,
 
+    t(key, params) {
+      return I18N.t(key, params, this.lang);
+    },
+
+    translateError(message) {
+      const raw = String(message || '').trim();
+      const map = {
+        'invalid credentials': 'errors.invalidCredentials',
+        'current password is wrong': 'errors.currentPasswordWrong',
+        'username already exists': 'errors.usernameExists',
+        'password must be 8-128 characters': 'errors.passwordLength',
+        'new password must be 8-128 characters': 'errors.newPasswordLength',
+        'username must be 3-32 chars: a-z, 0-9, ., _, -': 'errors.usernameFormat',
+        'invalid code': 'errors.invalidCode',
+        'too many attempts': 'errors.tooManyAttempts',
+        '2fa challenge expired': 'errors.challengeExpired',
+        'cannot delete current user': 'errors.cannotDeleteCurrent',
+        'cannot delete last user': 'errors.cannotDeleteLast',
+        'not found': 'errors.notFound',
+        'api key required': 'errors.apiKeyRequired',
+        'turnstile required': 'errors.turnstileRequired',
+        'session expired': 'errors.sessionExpired',
+        '2fa already enabled': 'errors.2faAlreadyEnabled',
+        'start 2fa setup first': 'errors.start2faFirst',
+        's3 endpoint, bucket, accesskeyid and secretaccesskey are required': 'errors.s3Required',
+        'invalid s3 endpoint': 'errors.invalidS3Endpoint',
+        'passkeys are not supported in this browser': 'errors.passkeyUnsupported',
+        'passkey login failed': 'errors.passkeyLoginFailed',
+        'passkey registration failed': 'errors.passkeyRegistrationFailed',
+        'setup failed': 'errors.setupFailed',
+        'login failed': 'errors.loginFailed',
+        'verification failed': 'errors.verificationFailed',
+        'already initialized': 'errors.alreadyInitialized',
+        'unauthorized': 'errors.unauthorized',
+        'forbidden origin': 'errors.forbiddenOrigin',
+        'champion and imageurl required': 'errors.championRequired',
+        'no pentas': 'errors.noPentas',
+        'champion not found': 'errors.championNotFound',
+        'failed to fetch': 'errors.network',
+        'networkerror when attempting to fetch resource.': 'errors.network',
+      };
+      const key = map[raw.toLowerCase()];
+      if (key) return this.t(key);
+      const httpMatch = raw.match(/^HTTP (\d+)$/);
+      if (httpMatch) return this.t('errors.http', { status: httpMatch[1] });
+      return raw || this.t('errors.unknown');
+    },
+
     async init() {
+      this.lang = I18N.getLang();
+      window.addEventListener('penta:langchange', (event) => {
+        this.lang = event.detail.lang;
+      });
       this.passkeySupported = await this.checkPasskeySupport();
       await this.checkStatus();
     },
@@ -84,11 +156,12 @@ function adminApp() {
       const res = await fetch(path, { ...options, headers, body, credentials: 'same-origin' });
       if (res.status === 401 && !path.startsWith('/api/auth/')) {
         this.logout();
-        throw new Error('Session expired');
+        throw new Error(this.t('errors.sessionExpired'));
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(typeof data.error === 'string' ? data.error : `HTTP ${res.status}`);
+        const raw = typeof data.error === 'string' ? data.error : `HTTP ${res.status}`;
+        throw new Error(this.translateError(raw));
       }
       return data;
     },
@@ -106,7 +179,11 @@ function adminApp() {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data.error === 'invalid credentials' ? 'Wrong username or password' : data.error || 'Login failed');
+          throw new Error(
+            data.error === 'invalid credentials'
+              ? this.t('admin.loginErrorWrong')
+              : this.translateError(data.error || 'login failed')
+          );
         }
         if (data.requires2fa) {
           this.auth.step = '2fa';
@@ -140,7 +217,11 @@ function adminApp() {
           if (data.error === '2fa challenge expired' || data.error === 'too many attempts') {
             this.auth.step = 'password';
           }
-          throw new Error(data.error === 'invalid code' ? 'Invalid authentication code' : data.error || 'Verification failed');
+          throw new Error(
+            data.error === 'invalid code'
+              ? this.t('admin.invalidCode')
+              : this.translateError(data.error || 'verification failed')
+          );
         }
         this.currentUser = data.user;
         this.auth.code = '';
@@ -159,7 +240,7 @@ function adminApp() {
       this.loginError = '';
       try {
         const mod = await import('/js/vendor/simplewebauthn.esm.min.js');
-        if (!mod.browserSupportsWebAuthn()) throw new Error('Passkeys are not supported in this browser');
+        if (!mod.browserSupportsWebAuthn()) throw new Error(this.t('admin.passkeyUnsupported'));
         const optionsRes = await fetch('/api/auth/passkey/options', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -167,7 +248,7 @@ function adminApp() {
           body: JSON.stringify({ username: this.auth.username.trim() }),
         });
         const options = await optionsRes.json().catch(() => ({}));
-        if (!optionsRes.ok) throw new Error(options.error || 'Passkey login failed');
+        if (!optionsRes.ok) throw new Error(this.translateError(options.error || 'passkey login failed'));
         const { challengeId, ...optionsJSON } = options;
         const assertion = await mod.startAuthentication({ optionsJSON });
         const verifyRes = await fetch('/api/auth/passkey/verify', {
@@ -177,12 +258,12 @@ function adminApp() {
           body: JSON.stringify({ challengeId, response: assertion }),
         });
         const data = await verifyRes.json().catch(() => ({}));
-        if (!verifyRes.ok) throw new Error(data.error || 'Passkey login failed');
+        if (!verifyRes.ok) throw new Error(this.translateError(data.error || 'passkey login failed'));
         this.currentUser = data.user;
         this.auth.password = '';
         this.showAdmin();
       } catch (e) {
-        this.loginError = e.message || 'Passkey login failed';
+        this.loginError = e.message || this.t('admin.passkeyLoginFailed');
       } finally {
         this.loggingIn = false;
       }
@@ -200,7 +281,7 @@ function adminApp() {
           body: JSON.stringify({ username: this.auth.username.trim(), password: this.auth.password }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Setup failed');
+        if (!res.ok) throw new Error(this.translateError(data.error || 'setup failed'));
         this.currentUser = data.user;
         this.setupRequired = false;
         this.auth.password = '';
@@ -240,6 +321,11 @@ function adminApp() {
       this.recoveryCodes = [];
       this.passkeys = [];
       this.users = [];
+      this.turnstile.secretKey = '';
+      this.turnstile.clearSecret = false;
+      this.apiSettings.newKey = '';
+      this.s3.secretAccessKey = '';
+      this.s3.clearSecret = false;
       await this.checkStatus();
     },
 
@@ -423,13 +509,13 @@ function adminApp() {
           headers: { 'Content-Type': contentType },
           body: file,
         });
-        if (!put.ok) throw new Error(`Upload failed (HTTP ${put.status})`);
+        if (!put.ok) throw new Error(this.t('admin.uploadFailed', { status: put.status }));
         this.form.imageUrl = tokenData.url;
         this.uploaded = true;
         await this.ensurePreview();
-        this.notify('Image uploaded');
+        this.notify(this.t('admin.imageUploaded'));
       } catch (e) {
-        this.uploadError = e.message;
+        this.uploadError = this.translateError(e.message);
       } finally {
         this.uploading = false;
       }
@@ -438,7 +524,7 @@ function adminApp() {
     async savePenta() {
       if (this.saving) return;
       if (!this.form.champion || !this.form.imageUrl) {
-        this.notify('Champion name and image URL are required', 'error');
+        this.notify(this.t('admin.required'), 'error');
         return;
       }
       this.saving = true;
@@ -466,7 +552,7 @@ function adminApp() {
         await this.api(url, { method: isEdit ? 'PUT' : 'POST', body: data });
         this.closeModal();
         await this.loadPentas();
-        this.notify(isEdit ? 'Penta updated' : 'Penta created');
+        this.notify(this.t(isEdit ? 'admin.updated' : 'admin.created'));
       } catch (e) {
         this.notify(e.message, 'error');
       } finally {
@@ -481,7 +567,7 @@ function adminApp() {
         this.privateIds = next
           ? this.privateIds.filter((id) => id !== p.id)
           : [...this.privateIds, p.id];
-        this.notify(next ? `#${p.id} is now public` : `#${p.id} is now private`);
+        this.notify(this.t(next ? 'admin.nowPublic' : 'admin.nowPrivate', { id: p.id }));
       } catch (e) {
         this.notify(e.message, 'error');
       }
@@ -489,16 +575,16 @@ function adminApp() {
 
     async deletePenta(p) {
       const confirmed = await this.openConfirm({
-        title: 'Delete penta',
-        message: `Delete #${p.id} ${p.name}? This cannot be undone.`,
-        confirmLabel: 'Delete',
+        title: this.t('admin.deletePentaTitle'),
+        message: this.t('admin.deletePentaMessage', { id: p.id, name: p.name }),
+        confirmLabel: this.t('admin.delete'),
       });
       if (!confirmed) return;
       try {
         await this.api(`/api/admin/pentas/${p.id}`, { method: 'DELETE' });
         this.pentas = this.pentas.filter((x) => x.id !== p.id);
         this.privateIds = this.privateIds.filter((id) => id !== p.id);
-        this.notify(`#${p.id} deleted`);
+        this.notify(this.t('admin.deleted', { id: p.id }));
       } catch (e) {
         this.notify(e.message, 'error');
       }
@@ -506,11 +592,40 @@ function adminApp() {
 
     async loadSettings() {
       try {
-        const data = await this.api('/api/admin/config/turnstile');
+        const [turnstileData, apiData, s3Data] = await Promise.all([
+          this.api('/api/admin/config/turnstile'),
+          this.api('/api/admin/config/api'),
+          this.api('/api/admin/config/s3'),
+        ]);
         this.turnstile = {
-          configured: !!data.configured,
-          enabled: !!data.config?.enabled,
-          siteKey: data.config?.siteKey || '',
+          configured: !!turnstileData.configured,
+          enabled: !!turnstileData.config?.enabled,
+          siteKey: turnstileData.config?.siteKey || '',
+          secretKey: '',
+          hasSecret: !!turnstileData.config?.hasSecret,
+          clearSecret: false,
+        };
+        this.apiSettings = {
+          configured: !!apiData.configured,
+          enabled: !!apiData.config?.enabled,
+          keyPrefix: apiData.config?.keyPrefix || '',
+          hasKey: !!apiData.config?.hasKey,
+          bypassTurnstile: apiData.config?.bypassTurnstile !== false,
+          newKey: this.apiSettings.newKey || '',
+        };
+        this.s3 = {
+          configured: !!s3Data.configured,
+          enabled: !!s3Data.config?.enabled,
+          endpoint: s3Data.config?.endpoint || '',
+          region: s3Data.config?.region || 'auto',
+          bucket: s3Data.config?.bucket || '',
+          accessKeyId: s3Data.config?.accessKeyId || '',
+          secretAccessKey: '',
+          publicBaseUrl: s3Data.config?.publicBaseUrl || '',
+          prefix: s3Data.config?.prefix ?? 'images/',
+          forcePathStyle: s3Data.config?.forcePathStyle !== false,
+          hasSecret: !!s3Data.config?.hasSecret,
+          clearSecret: false,
         };
       } catch (e) {
         this.notify(e.message, 'error');
@@ -521,10 +636,111 @@ function adminApp() {
       try {
         await this.api('/api/admin/config/turnstile', {
           method: 'PUT',
-          body: { enabled: this.turnstile.enabled, siteKey: this.turnstile.siteKey.trim() },
+          body: {
+            enabled: this.turnstile.enabled,
+            siteKey: this.turnstile.siteKey.trim(),
+            secretKey: this.turnstile.secretKey.trim(),
+            clearSecret: this.turnstile.clearSecret,
+          },
         });
-        this.notify('Turnstile config saved');
+        this.notify(this.t('admin.turnstileSaved'));
         await this.loadSettings();
+      } catch (e) {
+        this.notify(e.message, 'error');
+      }
+    },
+
+    async saveApiSettings() {
+      try {
+        const data = await this.api('/api/admin/config/api', {
+          method: 'PUT',
+          body: { enabled: this.apiSettings.enabled, bypassTurnstile: this.apiSettings.bypassTurnstile },
+        });
+        const cfg = data.config || {};
+        this.apiSettings = {
+          ...this.apiSettings,
+          configured: !!(cfg.hasKey || cfg.enabled),
+          enabled: !!cfg.enabled,
+          keyPrefix: cfg.keyPrefix || '',
+          hasKey: !!cfg.hasKey,
+          bypassTurnstile: cfg.bypassTurnstile !== false,
+          newKey: data.apiKey || this.apiSettings.newKey || '',
+        };
+        this.notify(this.t(data.apiKey ? 'admin.apiKeyGenerated' : 'admin.apiSaved'));
+      } catch (e) {
+        this.notify(e.message, 'error');
+      }
+    },
+
+    async rotateApiKey() {
+      if (this.apiSettings.hasKey) {
+        const confirmed = await this.openConfirm({
+          title: this.t('admin.rotateApiKeyTitle'),
+          message: this.t('admin.rotateApiKeyMessage'),
+          confirmLabel: this.t('admin.rotate'),
+        });
+        if (!confirmed) return;
+      }
+      try {
+        const data = await this.api('/api/admin/config/api/rotate', { method: 'POST' });
+        const cfg = data.config || {};
+        this.apiSettings = {
+          ...this.apiSettings,
+          configured: true,
+          enabled: !!cfg.enabled,
+          keyPrefix: cfg.keyPrefix || '',
+          hasKey: !!cfg.hasKey,
+          bypassTurnstile: cfg.bypassTurnstile !== false,
+          newKey: data.apiKey || '',
+        };
+        this.notify(this.t('admin.apiKeyRotated'));
+      } catch (e) {
+        this.notify(e.message, 'error');
+      }
+    },
+
+    async copyApiKey() {
+      try {
+        await navigator.clipboard.writeText(this.apiSettings.newKey);
+        this.notify(this.t('admin.apiKeyCopied'));
+      } catch {
+        this.notify(this.t('admin.copyFailed'), 'error');
+      }
+    },
+
+    async saveS3() {
+      try {
+        const data = await this.api('/api/admin/config/s3', {
+          method: 'PUT',
+          body: {
+            enabled: this.s3.enabled,
+            endpoint: this.s3.endpoint.trim(),
+            region: this.s3.region.trim(),
+            bucket: this.s3.bucket.trim(),
+            accessKeyId: this.s3.accessKeyId.trim(),
+            secretAccessKey: this.s3.secretAccessKey.trim(),
+            clearSecret: this.s3.clearSecret,
+            publicBaseUrl: this.s3.publicBaseUrl.trim(),
+            prefix: this.s3.prefix.trim(),
+            forcePathStyle: this.s3.forcePathStyle,
+          },
+        });
+        const cfg = data.config || {};
+        this.s3 = {
+          configured: !!(cfg.endpoint || cfg.bucket || cfg.accessKeyId || cfg.hasSecret),
+          enabled: !!cfg.enabled,
+          endpoint: cfg.endpoint || '',
+          region: cfg.region || 'auto',
+          bucket: cfg.bucket || '',
+          accessKeyId: cfg.accessKeyId || '',
+          secretAccessKey: '',
+          publicBaseUrl: cfg.publicBaseUrl || '',
+          prefix: cfg.prefix ?? 'images/',
+          forcePathStyle: cfg.forcePathStyle !== false,
+          hasSecret: !!cfg.hasSecret,
+          clearSecret: false,
+        };
+        this.notify(this.t('admin.s3Saved'));
       } catch (e) {
         this.notify(e.message, 'error');
       }
@@ -568,7 +784,7 @@ function adminApp() {
 
     async enableTotp() {
       if (!this.totpSetup?.code) {
-        this.accountError = 'Enter the 6-digit code';
+        this.accountError = this.t('admin.enterCode');
         return;
       }
       this.accountError = '';
@@ -581,7 +797,7 @@ function adminApp() {
         this.recoveryCodes = data.recoveryCodes || [];
         this.totpSetup = null;
         this.account.totpEnabled = true;
-        this.notify('2FA enabled');
+        this.notify(this.t('admin.2faEnabledToast'));
       } catch (e) {
         this.accountError = e.message;
       } finally {
@@ -591,7 +807,7 @@ function adminApp() {
 
     async disableTotp() {
       if (!this.totpDisablePassword) {
-        this.accountError = 'Enter your current password';
+        this.accountError = this.t('admin.enterCurrentPassword');
         return;
       }
       this.accountError = '';
@@ -604,7 +820,7 @@ function adminApp() {
         this.totpDisablePassword = '';
         this.account.totpEnabled = false;
         this.recoveryCodes = [];
-        this.notify('2FA disabled');
+        this.notify(this.t('admin.2faDisabledToast'));
       } catch (e) {
         this.accountError = e.message;
       } finally {
@@ -615,9 +831,9 @@ function adminApp() {
     async copyRecoveryCodes() {
       try {
         await navigator.clipboard.writeText(this.recoveryCodes.join('\n'));
-        this.notify('Recovery codes copied');
+        this.notify(this.t('admin.recoveryCopied'));
       } catch {
-        this.notify('Copy failed', 'error');
+        this.notify(this.t('admin.copyFailed'), 'error');
       }
     },
 
@@ -626,16 +842,16 @@ function adminApp() {
       this.accountBusy = true;
       try {
         const mod = await import('/js/vendor/simplewebauthn.esm.min.js');
-        if (!mod.browserSupportsWebAuthn()) throw new Error('Passkeys are not supported in this browser');
+        if (!mod.browserSupportsWebAuthn()) throw new Error(this.t('admin.passkeyUnsupported'));
         const options = await this.api('/api/admin/account/passkeys/options', { method: 'POST' });
         const { challengeId, ...optionsJSON } = options;
         const name = await this.openPrompt({
-          title: 'Add passkey',
-          message: 'Give this passkey a name so you can recognize it later.',
-          label: 'Passkey name',
-          value: 'My passkey',
-          placeholder: 'My passkey',
-          confirmLabel: 'Continue',
+          title: this.t('admin.passkeyAddTitle'),
+          message: this.t('admin.passkeyAddMessage'),
+          label: this.t('admin.passkeyName'),
+          value: this.t('admin.passkeyNameDefault'),
+          placeholder: this.t('admin.passkeyNameDefault'),
+          confirmLabel: this.t('admin.continue'),
         });
         if (name === null) return;
         const registration = await mod.startRegistration({ optionsJSON });
@@ -643,10 +859,10 @@ function adminApp() {
           method: 'POST',
           body: { challengeId, response: registration, name: name.trim() || 'Passkey' },
         });
-        this.notify('Passkey added');
+        this.notify(this.t('admin.passkeyAdded'));
         await this.loadPasskeys();
       } catch (e) {
-        this.passkeyError = e.message || 'Passkey registration failed';
+        this.passkeyError = e.message || this.t('admin.passkeyRegistrationFailed');
       } finally {
         this.accountBusy = false;
       }
@@ -654,9 +870,9 @@ function adminApp() {
 
     async deletePasskey(p) {
       const confirmed = await this.openConfirm({
-        title: 'Delete passkey',
-        message: `Delete passkey "${p.name}"?`,
-        confirmLabel: 'Delete',
+        title: this.t('admin.deletePasskeyTitle'),
+        message: this.t('admin.deletePasskeyMessage', { name: p.name }),
+        confirmLabel: this.t('admin.delete'),
       });
       if (!confirmed) return;
       this.passkeyError = '';
@@ -664,7 +880,7 @@ function adminApp() {
         await this.api(`/api/admin/account/passkeys/${p.id}`, { method: 'DELETE' });
         this.passkeys = this.passkeys.filter((x) => x.id !== p.id);
         this.account.passkeyCount = this.passkeys.length;
-        this.notify('Passkey deleted');
+        this.notify(this.t('admin.passkeyDeleted'));
       } catch (e) {
         this.passkeyError = e.message;
       }
@@ -690,7 +906,7 @@ function adminApp() {
         });
         this.newUser = { username: '', password: '' };
         await this.loadUsers();
-        this.notify('User added');
+        this.notify(this.t('admin.userAdded'));
       } catch (e) {
         this.userError = e.message;
       } finally {
@@ -700,11 +916,11 @@ function adminApp() {
 
     async resetUserPassword(u) {
       const password = await this.openPrompt({
-        title: 'Reset password',
-        message: `Set a new password for ${u.username}. Minimum 8 characters.`,
-        label: 'New password',
+        title: this.t('admin.resetPasswordTitle'),
+        message: this.t('admin.resetPasswordMessage', { username: u.username }),
+        label: this.t('admin.newPassword'),
         inputType: 'password',
-        confirmLabel: 'Reset password',
+        confirmLabel: this.t('admin.resetPassword'),
       });
       if (!password) return;
       this.userError = '';
@@ -713,7 +929,7 @@ function adminApp() {
           method: 'PUT',
           body: { newPassword: password },
         });
-        this.notify(`Password reset for ${u.username}`);
+        this.notify(this.t('admin.passwordReset', { username: u.username }));
       } catch (e) {
         this.userError = e.message;
       }
@@ -721,16 +937,16 @@ function adminApp() {
 
     async deleteUser(u) {
       const confirmed = await this.openConfirm({
-        title: 'Delete user',
-        message: `Delete user ${u.username}? This cannot be undone.`,
-        confirmLabel: 'Delete',
+        title: this.t('admin.deleteUserTitle'),
+        message: this.t('admin.deleteUserMessage', { username: u.username }),
+        confirmLabel: this.t('admin.delete'),
       });
       if (!confirmed) return;
       this.userError = '';
       try {
         await this.api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
         this.users = this.users.filter((x) => x.id !== u.id);
-        this.notify('User deleted');
+        this.notify(this.t('admin.userDeleted'));
       } catch (e) {
         this.userError = e.message;
       }
@@ -738,11 +954,11 @@ function adminApp() {
 
     async changePassword() {
       if (!this.passwords.current || !this.passwords.next) {
-        this.notify('Please fill in both password fields', 'error');
+        this.notify(this.t('admin.fillBothPasswords'), 'error');
         return;
       }
       if (this.passwords.next.length < 8) {
-        this.notify('New password must be at least 8 characters', 'error');
+        this.notify(this.t('admin.newPasswordMin'), 'error');
         return;
       }
       try {
@@ -751,23 +967,23 @@ function adminApp() {
           body: { currentPassword: this.passwords.current, newPassword: this.passwords.next },
         });
         this.passwords = { current: '', next: '' };
-        this.notify('Password changed successfully');
+        this.notify(this.t('admin.passwordChanged'));
       } catch (e) {
         this.notify(e.message, 'error');
       }
     },
 
-    openConfirm({ title, message = '', confirmLabel = 'Confirm', danger = true }) {
+    openConfirm({ title, message = '', confirmLabel = '', danger = true }) {
       return new Promise((resolve) => {
         this._dialogResolve = resolve;
-        this.dialog = { open: true, type: 'confirm', title, message, label: '', value: '', placeholder: '', inputType: 'text', confirmLabel, danger };
+        this.dialog = { open: true, type: 'confirm', title, message, label: '', value: '', placeholder: '', inputType: 'text', confirmLabel: confirmLabel || this.t('admin.confirm'), danger };
       });
     },
 
-    openPrompt({ title, message = '', label = '', value = '', placeholder = '', inputType = 'text', confirmLabel = 'Save' }) {
+    openPrompt({ title, message = '', label = '', value = '', placeholder = '', inputType = 'text', confirmLabel = '' }) {
       return new Promise((resolve) => {
         this._dialogResolve = resolve;
-        this.dialog = { open: true, type: 'prompt', title, message, label, value, placeholder, inputType, confirmLabel, danger: false };
+        this.dialog = { open: true, type: 'prompt', title, message, label, value, placeholder, inputType, confirmLabel: confirmLabel || this.t('admin.save'), danger: false };
       });
     },
 

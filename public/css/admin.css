@@ -5,13 +5,23 @@
 }
 
 .login-page {
-  max-width: 360px;
+  position: relative;
+  max-width: 400px;
   margin: 80px auto;
   text-align: center;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 32px;
+}
+
+.login-actions {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .login-page h2 {
@@ -58,6 +68,7 @@
   display: flex;
   gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .tabs {
@@ -78,11 +89,11 @@
 }
 
 .tab:hover {
-  color: #ccc;
+  color: var(--text);
 }
 
 .tab.active {
-  color: #fff;
+  color: var(--text);
   border-bottom-color: var(--accent);
 }
 
@@ -104,7 +115,7 @@ input,
 select,
 textarea {
   background: var(--surface-2);
-  border: 1px solid #333;
+  border: 1px solid var(--border-strong);
   color: var(--text);
   padding: 8px 12px;
   border-radius: 8px;
@@ -115,7 +126,7 @@ input:focus,
 select:focus,
 textarea:focus {
   outline: none;
-  border-color: #555;
+  border-color: var(--border-hover);
 }
 
 input[type='file'],
@@ -134,7 +145,7 @@ input[type='checkbox'] {
   justify-content: center;
   gap: 6px;
   background: var(--surface-3);
-  border: 1px solid #3a3a3a;
+  border: 1px solid var(--border-strong);
   color: var(--text);
   padding: 8px 14px;
   border-radius: 8px;
@@ -146,8 +157,8 @@ input[type='checkbox'] {
 }
 
 .btn:hover:not(:disabled) {
-  background: #2c2c2c;
-  border-color: #4a4a4a;
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
 }
 
 .btn:disabled {
@@ -162,8 +173,8 @@ input[type='checkbox'] {
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
+  background: var(--accent-strong-hover);
+  border-color: var(--accent-strong-hover);
 }
 
 .btn.ghost {
@@ -202,7 +213,7 @@ th,
 td {
   text-align: left;
   padding: 10px 12px;
-  border-bottom: 1px solid #1f1f1f;
+  border-bottom: 1px solid var(--border-subtle);
   font-size: 0.88rem;
 }
 
@@ -212,7 +223,7 @@ th {
   font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  background: #111;
+  background: var(--surface-2);
 }
 
 th.sortable {
@@ -221,11 +232,11 @@ th.sortable {
 }
 
 th.sortable:hover {
-  color: #ccc;
+  color: var(--text);
 }
 
 tbody tr:hover td {
-  background: #111;
+  background: var(--surface-2);
 }
 
 tbody tr:last-child td {
@@ -277,7 +288,7 @@ td.actions .btn {
 }
 
 .settings-section {
-  max-width: 520px;
+  max-width: 620px;
   margin-top: 24px;
   padding: 20px;
   background: var(--surface);
@@ -293,12 +304,13 @@ td.actions .btn {
 .settings-section label {
   display: block;
   margin-top: 12px;
-  color: #aaa;
+  color: var(--muted);
   font-size: 0.85rem;
 }
 
 .settings-section input[type='text'],
-.settings-section input[type='password'] {
+.settings-section input[type='password'],
+.settings-section input[type='url'] {
   width: 100%;
   margin-top: 4px;
 }
@@ -319,12 +331,12 @@ td.actions .btn {
 }
 
 .status.ok {
-  background: #0d3a1a;
+  background: var(--ok-bg);
   color: var(--ok);
 }
 
 .status.warn {
-  background: #3a2a0d;
+  background: var(--warn-bg);
   color: var(--warn);
 }
 
@@ -333,6 +345,7 @@ td.actions .btn {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+  flex-wrap: wrap;
 }
 
 .hint {
@@ -343,7 +356,7 @@ td.actions .btn {
 }
 
 .hint code {
-  color: #aaa;
+  color: var(--muted);
 }
 
 .hint-inline {
@@ -357,11 +370,37 @@ td.actions .btn {
   margin-top: 8px;
 }
 
+.key-box {
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.key-box label {
+  margin-top: 0;
+}
+
+.key-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.key-row input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+}
+
 /* Modal */
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.72);
+  background: var(--modal-overlay);
   z-index: 100;
   display: flex;
   justify-content: center;
@@ -394,12 +433,12 @@ td.actions .btn {
 .modal label {
   display: block;
   margin-top: 12px;
-  color: #aaa;
+  color: var(--muted);
   font-size: 0.85rem;
 }
 
 .modal label a {
-  color: #60a5fa;
+  color: var(--accent);
   text-decoration: underline;
 }
 
@@ -467,16 +506,16 @@ td.actions .btn {
   padding: 10px 18px;
   border-radius: 999px;
   font-size: 0.85rem;
-  background: #1f2937;
-  border: 1px solid #374151;
-  color: #e5e7eb;
+  background: var(--toast-bg);
+  border: 1px solid var(--toast-border);
+  color: var(--toast-text);
   box-shadow: var(--shadow);
 }
 
 .toast.error {
-  background: #3b1212;
-  border-color: #7f1d1d;
-  color: #fecaca;
+  background: var(--toast-error-bg);
+  border-color: var(--toast-error-border);
+  color: var(--toast-error-text);
 }
 
 .settings-section h4 {
@@ -513,8 +552,8 @@ td.actions .btn {
 .recovery-codes {
   margin: 10px 0 0;
   padding: 12px;
-  background: #111;
-  border: 1px solid #333;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -536,15 +575,11 @@ td.actions .btn {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 0;
-  border-bottom: 1px solid #1f1f1f;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .passkey-list li:last-child {
   border-bottom: none;
-}
-
-.login-page {
-  max-width: 400px;
 }
 
 .login-page .hint {
@@ -556,4 +591,5 @@ td.actions .btn {
   .modal .form-row { flex-direction: column; gap: 0; }
   .modal { padding: 20px; }
   .passkey-list li { flex-direction: column; align-items: flex-start; }
+  .key-row { flex-direction: column; align-items: stretch; }
 }

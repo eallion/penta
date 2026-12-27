@@ -727,3 +727,264 @@ test('legacy sha256 admin password upgrades to scrypt on login', async () => {
   assert.match(user.password_hash, /^scrypt\$/);
   assert.equal((await verifyPassword('legacy-pass', user.password_hash)).valid, true);
 });
+
+test('API key auth, same-origin bypass and Turnstile bypass settings', async () => {
+  const { call, auth, app, db } = await setup();
+
+  const initial = await call('/api/admin/config/api', { headers: auth });
+  assert.equal(initial.status, 200);
+  assert.deepEqual(await initial.json(), {
+    configured: false,
+    config: { enabled: false, keyPrefix: '', hasKey: false, bypassTurnstile: true },
+  });
+
+  assert.equal((await call('/api/pentas?limit=1')).status, 200);
+
+  const enabledRes = await call('/api/admin/config/api', {
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(enabledRes.status, 200);
+  const enabled = await enabledRes.json();
+  assert.equal(enabled.success, true);
+  assert.match(enabled.apiKey, /^penta_[A-Za-z0-9_-]+$/);
+  assert.equal(enabled.config.enabled, true);
+  assert.equal(enabled.config.hasKey, true);
+  assert.equal(enabled.config.bypassTurnstile, true);
+  assert.equal(enabled.config.keyPrefix, enabled.apiKey.slice(0, 12));
+  assert.equal(JSON.stringify(enabled).includes('keyHash'), false);
+
+  const noKey = await call('/api/pentas?limit=1');
+  assert.equal(noKey.status, 401);
+  assert.equal(noKey.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await noKey.json(), { error: 'api key required' });
+
+  assert.equal((await call('/api/pentas?limit=1', { headers: { 'X-API-Key': 'penta_wrong' } })).status, 401);
+  assert.equal((await call('/api/pentas?limit=1', { headers: { 'X-API-Key': enabled.apiKey } })).status, 200);
+  assert.equal((await call('/api/pentas?limit=1', { headers: { Authorization: `Bearer ${enabled.apiKey}` } })).status, 200);
+  assert.equal((await call('/api/pentas?limit=1', { headers: { Referer: 'http://localhost/' } })).status, 200);
+  assert.equal((await call('/api/pentas?limit=1', { headers: { Origin: 'http://localhost' } })).status, 200);
+  assert.equal((await call('/api/pentas?limit=1', { headers: { Origin: 'https://evil.example' } })).status, 401);
+  assert.equal((await call('/api/admin/pentas', { headers: auth })).status, 200);
+
+  const rotatedRes = await call('/api/admin/config/api/rotate', { method: 'POST', headers: auth });
+  assert.equal(rotatedRes.status, 200);
+  const rotated = await rotatedRes.json();
+  assert.match(rotated.apiKey, /^penta_/);
+  assert.notEqual(rotated.apiKey, enabled.apiKey);
+  assert.equal((await call('/api/pentas?limit=1', { headers: { 'X-API-Key': enabled.apiKey } })).status, 401);
+  assert.equal((await call('/api/pentas?limit=1', { headers: { 'X-API-Key': rotated.apiKey } })).status, 200);
+
+  await call('/api/admin/config/turnstile', {
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: true, siteKey: 'turnstile-site-key' }),
+  });
+  assert.equal((await call('/api/pentas?limit=1', { headers: { 'X-API-Key': rotated.apiKey } })).status, 200);
+
+  const strictRes = await call('/api/admin/config/api', {
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bypassTurnstile: false }),
+  });
+  assert.equal(strictRes.status, 200);
+  const strict = await strictRes.json();
+  assert.equal(strict.config.bypassTurnstile, false);
+  assert.equal(strict.apiKey, undefined);
+  assert.deepEqual(await (await call('/api/config/turnstile', { headers: { 'X-API-Key': rotated.apiKey } })).json(), {
+    siteKey: 'turnstile-site-key',
+    requireToken: true,
+  });
+
+  const missingToken = await call('/api/pentas?limit=1', { headers: { 'X-API-Key': rotated.apiKey } });
+  assert.equal(missingToken.status, 403);
+  assert.deepEqual(await missingToken.json(), { error: 'turnstile required' });
+  assert.equal((await call('/api/pentas?limit=1', { headers: { Referer: 'http://localhost/' } })).status, 403);
+
+  const originalFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url: String(url), body: init?.body });
+    const token = init?.body?.get?.('response');
+    return new Response(JSON.stringify({ success: token === 'good-token' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  try {
+    const env = { TURNSTILE_SECRET_KEY: 'turnstile-secret' };
+    const badToken = await app.request(
+      'http://localhost/api/pentas?limit=1',
+      { headers: { 'X-API-Key': rotated.apiKey, 'X-Turnstile-Token': 'bad-token' } },
+      env
+    );
+    assert.equal(badToken.status, 403);
+    const goodToken = await app.request(
+      'http://localhost/api/pentas?limit=1',
+      { headers: { 'X-API-Key': rotated.apiKey, 'X-Turnstile-Token': 'good-token' } },
+      env
+    );
+    assert.equal(goodToken.status, 200);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0].url, 'https://challenges.cloudflare.com/turnstile/v0/siteverify');
+    assert.equal(seen[0].body.get('secret'), 'turnstile-secret');
+    assert.equal(seen[0].body.get('response'), 'bad-token');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const disabled = await call('/api/admin/config/api', {
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: false, bypassTurnstile: true }),
+  });
+  assert.equal(disabled.status, 200);
+  assert.equal((await disabled.json()).config.enabled, false);
+  assert.equal((await call('/api/pentas?limit=1')).status, 200);
+
+  const preflight = await call('/api/pentas?limit=1', {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://client.example', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'x-api-key' },
+  });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get('access-control-allow-headers'), /x-api-key/i);
+
+  const prodDb = new MemoryDb({ pentas: [], settings: { turnstile: { enabled: false, siteKey: '' } } });
+  await createUser(prodDb, { username: 'admin', password: ADMIN_PASSWORD });
+  const prodApp = createApiApp({ db: prodDb, blob: new MemoryBlob(), basePath: '' });
+  const prodLogin = await prodApp.request('http://localhost/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  const prodCookie = getCookieFromResponse(prodLogin, 'penta_session');
+  const prodPut = await prodApp.request('http://localhost/admin/config/api', {
+    method: 'PUT',
+    headers: { Cookie: `penta_session=${prodCookie}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: true }),
+  });
+  const prodKey = (await prodPut.json()).apiKey;
+  assert.equal((await prodApp.request('http://localhost/pentas?limit=1')).status, 401);
+  assert.equal((await prodApp.request('http://localhost/pentas?limit=1', { headers: { 'X-API-Key': prodKey } })).status, 200);
+  assert.equal((await prodApp.request('http://localhost/pentas?limit=1', { headers: { Referer: 'http://localhost/' } })).status, 200);
+  assert.equal((await prodApp.request('http://localhost/admin/pentas')).status, 401);
+  assert.ok(db);
+});
+
+test('S3-compatible storage config, presigned upload token and Blob fallback', async () => {
+  const { call, auth, db } = await setup();
+
+  assert.equal((await call('/api/admin/config/s3')).status, 401);
+  const initial = await call('/api/admin/config/s3', { headers: auth });
+  assert.equal(initial.status, 200);
+  assert.deepEqual(await initial.json(), {
+    configured: false,
+    config: {
+      enabled: false,
+      endpoint: '',
+      region: 'auto',
+      bucket: '',
+      accessKeyId: '',
+      publicBaseUrl: '',
+      prefix: 'images/',
+      forcePathStyle: true,
+      hasSecret: false,
+    },
+  });
+
+  const invalidEndpoint = await call('/api/admin/config/s3', {
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: true, endpoint: 'ftp://s3.example.com' }),
+  });
+  assert.equal(invalidEndpoint.status, 400);
+  assert.deepEqual(await invalidEndpoint.json(), { error: 'invalid s3 endpoint' });
+
+  const incomplete = await call('/api/admin/config/s3', {
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: true, endpoint: 'https://s3.example.com' }),
+  });
+  assert.equal(incomplete.status, 400);
+  assert.deepEqual(await incomplete.json(), {
+    error: 's3 endpoint, bucket, accessKeyId and secretAccessKey are required',
+  });
+
+  const savedRes = await call('/api/admin/config/s3', {
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      enabled: true,
+      endpoint: 'https://s3.example.com/',
+      region: 'us-east-1',
+      bucket: 'penta-bucket',
+      accessKeyId: 'AKIAEXAMPLE',
+      secretAccessKey: 'secret-example',
+      publicBaseUrl: 'https://cdn.example.com/',
+      prefix: '/media/penta/',
+      forcePathStyle: true,
+    }),
+  });
+  assert.equal(savedRes.status, 200);
+  const saved = await savedRes.json();
+  assert.equal(saved.success, true);
+  assert.equal(saved.config.endpoint, 'https://s3.example.com');
+  assert.equal(saved.config.publicBaseUrl, 'https://cdn.example.com');
+  assert.equal(saved.config.prefix, 'media/penta/');
+  assert.equal(saved.config.hasSecret, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(saved.config, 'secretAccessKey'), false);
+  assert.equal(JSON.stringify(saved).includes('secret-example'), false);
+
+  const fetched = await call('/api/admin/config/s3', { headers: auth });
+  const fetchedBody = await fetched.json();
+  assert.equal(fetchedBody.configured, true);
+  assert.equal(fetchedBody.config.hasSecret, true);
+  assert.equal(JSON.stringify(fetchedBody).includes('secret-example'), false);
+  const stored = db.tables.penta_settings.find((row) => row.key === 's3');
+  assert.equal(stored.value.secretAccessKey, 'secret-example');
+
+  const tokenRes = await call('/api/admin/upload-token?key=20261201-Ahri&content-type=image/png', { headers: auth });
+  assert.equal(tokenRes.status, 200);
+  const token = await tokenRes.json();
+  assert.equal(token.provider, 's3');
+  assert.match(token.key, /^media\/penta\/20261201-Ahri-[0-9a-f]{8}\.png$/);
+  assert.equal(token.url, `https://cdn.example.com/${token.key}`);
+  const uploadUrl = new URL(token.uploadUrl);
+  assert.equal(uploadUrl.origin, 'https://s3.example.com');
+  assert.equal(uploadUrl.pathname, `/penta-bucket/${token.key}`);
+  assert.equal(uploadUrl.searchParams.get('X-Amz-Algorithm'), 'AWS4-HMAC-SHA256');
+  assert.match(uploadUrl.searchParams.get('X-Amz-Credential'), /^AKIAEXAMPLE\/\d{8}\/us-east-1\/s3\/aws4_request$/);
+  assert.equal(uploadUrl.searchParams.get('X-Amz-Expires'), '600');
+  assert.match(uploadUrl.searchParams.get('X-Amz-SignedHeaders'), /content-type/);
+  assert.match(uploadUrl.searchParams.get('X-Amz-Signature'), /^[0-9a-f]{64}$/);
+  assert.ok(token.expires > Math.floor(Date.now() / 1000));
+
+  const virtualRes = await call('/api/admin/config/s3', {
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ forcePathStyle: false, publicBaseUrl: '' }),
+  });
+  assert.equal(virtualRes.status, 200);
+  const virtual = await virtualRes.json();
+  assert.equal(virtual.config.hasSecret, true);
+  assert.equal(virtual.config.forcePathStyle, false);
+  const virtualToken = await (await call('/api/admin/upload-token?key=Ahri&content-type=image/jpeg', { headers: auth })).json();
+  assert.equal(virtualToken.provider, 's3');
+  assert.equal(virtualToken.url, `https://penta-bucket.s3.example.com/${virtualToken.key}`);
+  const virtualUrl = new URL(virtualToken.uploadUrl);
+  assert.equal(virtualUrl.host, 'penta-bucket.s3.example.com');
+  assert.equal(virtualUrl.pathname, `/${virtualToken.key}`);
+
+  const cleared = await call('/api/admin/config/s3', {
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: false, clearSecret: true }),
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal((await cleared.json()).config.hasSecret, false);
+
+  const blobToken = await (await call('/api/admin/upload-token?key=Ahri&content-type=image/png', { headers: auth })).json();
+  assert.equal(blobToken.provider, 'blob');
+  assert.match(blobToken.url, /^http:\/\/localhost\/img\/images\/Ahri-[0-9a-f]{8}\.png$/);
+});

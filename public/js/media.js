@@ -34,10 +34,14 @@
     return `${AVATAR_BASE}/${encodeURIComponent(name)}.png`;
   }
 
-  function formatDate(dateStr) {
+  function formatDate(dateStr, lang) {
     const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
     if (!m) return String(dateStr || '').slice(0, 10);
-    return `${MONTHS[parseInt(m[2], 10) - 1]} ${parseInt(m[3], 10)}, ${m[1]}`;
+    const year = m[1];
+    const month = parseInt(m[2], 10);
+    const day = parseInt(m[3], 10);
+    if (lang === 'zh') return `${year}年${month}月${day}日`;
+    return `${MONTHS[month - 1]} ${day}, ${year}`;
   }
 
   function isBlobImage(url) {

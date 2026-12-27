@@ -1,15 +1,18 @@
 # Penta Gallery
 
-一个面向游戏截图与相册场景的开源图集应用：响应式画廊、筛选与灯箱、公开/私有可见性、Blob 图片上传、多账号管理后台、TOTP 2FA 与 Passkey 登录。
+一个面向游戏截图与相册场景的开源图集应用：响应式画廊、筛选与灯箱、公开/私有可见性、Blob / S3 兼容图片上传、多账号管理后台、TOTP 2FA 与 Passkey 登录、深色/浅色主题与中英文界面。
 
-项目基于 EdgeOne Makers 构建，使用静态资源 + Cloud Functions + PostgreSQL + Blob，无前端构建步骤，无运行时第三方 CDN 依赖。
+项目基于 EdgeOne Makers 构建，使用静态资源 + Cloud Functions + PostgreSQL + Blob，无前端构建步骤。
 
 ## 特性
 
 - **画廊**：统计、按年份/英雄/地图筛选、排序、大图模式、无限滚动、随机一条、PhotoSwipe 灯箱
-- **图片**：新上传图片通过 Blob 预签名直传；支持外部图片 URL；历史 CDN 图片可使用图片处理参数生成 WebP 缩略图
+- **主题与语言**：深色/浅色主题切换，默认跟随系统；中英文界面切换，默认跟随浏览器语言，偏好保存在本地
+- **登录入口**：画廊顶部提供登录入口，不在页脚隐藏管理入口
+- **图片**：新上传图片默认通过 EdgeOne Blob 预签名直传，也可启用通用 S3 兼容存储（AWS S3、Cloudflare R2、MinIO、腾讯云 COS S3 API 等）；支持外部图片 URL；历史 CDN 图片可使用图片处理参数生成 WebP 缩略图
 - **可见性**：记录默认公开，可切换为私有；私有记录从公开 API 与画廊隐藏，私有图片需要登录后访问
-- **管理后台**：记录增删改查、搜索排序、图片上传与预览、Public / Private 切换、Turnstile 配置
+- **管理后台**：记录增删改查、搜索排序、图片上传与预览、Public / Private 切换、Turnstile 配置、API Key 与 S3 存储配置
+- **公开 API 保护**：可选 API Key 认证（默认关闭）；可选 API 绕过 Turnstile（开启 Turnstile 时默认绕过）
 - **账号系统**：多账号、scrypt 密码哈希、HttpOnly Cookie 会话、用户管理
 - **双重验证**：TOTP 2FA（二维码绑定、一次性恢复码、防重放）与 Passkey / WebAuthn 登录
 - **性能**：PostgreSQL 索引与分页、计数函数、ETag/304、CDN 缓存头、响应式 WebP 图片
@@ -20,9 +23,9 @@
 - **运行时**：EdgeOne Makers Cloud Functions（Node.js 20+）
 - **API**：Hono 4、Zod 4、`@hono/zod-validator`
 - **数据库**：EdgeOne Makers PostgreSQL，`@edgeone/makers-pg`
-- **存储**：EdgeOne Blob，`@edgeone/pages-blob`
+- **存储**：EdgeOne Blob（`@edgeone/pages-blob`）或 S3 兼容存储（`aws4fetch` 预签名）
 - **认证**：`@simplewebauthn/server`、`@simplewebauthn/browser`、`otpauth`、`qrcode`
-- **前端**：Alpine.js 3、PhotoSwipe 5（均已 vendored）
+- **前端**：Alpine.js 3、PhotoSwipe 5（均已 vendored）；原生 CSS 变量主题与轻量 i18n
 - **测试**：Node.js 内置 `node:test`
 
 ## 架构
@@ -33,8 +36,10 @@ flowchart LR
   Browser --> API[/api/* Cloud Functions/]
   Browser --> IMG[/img/* Cloud Functions/]
   API --> PG[(PostgreSQL penta_*)]
+  API --> Blob[(Blob store)]
+  API -. 可选 .-> S3[(S3 兼容存储)]
   IMG --> PG
-  IMG --> Blob[(Blob store)]
+  IMG --> Blob
 ```
 
 - `public/`：画廊、管理后台、CSS、JS 与 vendored 依赖
@@ -53,12 +58,16 @@ flowchart LR
 │   ├── admin/index.html          # 管理后台
 │   ├── css/
 │   └── js/
+│       ├── theme.js              # 深色/浅色主题
+│       ├── i18n.js               # 中英文界面
 │       └── vendor/               # Alpine.js、PhotoSwipe、SimpleWebAuthn
 ├── cloud-functions/
 │   ├── api/[[default]].js        # /api/* 入口
 │   └── img/[[default]].js        # /img/* 入口
 ├── lib/
 │   ├── app.js                    # Hono API 应用
+│   ├── api-auth.js               # API Key 与 Turnstile 校验中间件
+│   ├── s3.js                     # S3 兼容预签名上传
 │   ├── data.js                   # 图集数据、统计与查询
 │   ├── images.js                 # Blob 图片服务与访问控制
 │   ├── settings.js               # 配置与 Data Dragon 缓存
@@ -115,6 +124,7 @@ flowchart LR
 | `PENTA_SECRET_KEY` | 是 | PostgreSQL service_role key，仅在服务端使用，禁止暴露到浏览器 |
 | `PENTA_PUBLISHABLE_KEY` | 否 | 可公开的 anon key，本项目服务端不使用 |
 | `TURNSTILE_SITE_KEY` | 否 | Cloudflare Turnstile site key；配置后画廊首次访问显示人机验证 |
+| `TURNSTILE_SECRET_KEY` | 否 | Cloudflare Turnstile secret key；用于服务端校验 `X-Turnstile-Token`，也可在后台设置中保存 |
 | `ADMIN_PASSWORD` | 否 | 为 `admin` 账号设置覆盖密码；设置后优先于数据库中的密码，可用于找回访问 |
 
 ### 5. 初始化管理员
@@ -198,6 +208,18 @@ flowchart LR
 - CORS：`Access-Control-Allow-Origin: *`
 - 错误响应：`Cache-Control: no-store`
 
+### 公开 API 认证与 Turnstile
+
+默认关闭，可在管理后台「设置 → API 访问」中开启：
+
+- **API Key**：开启后，外部请求需要携带 `X-API-Key: <key>` 或 `Authorization: Bearer <key>`；未携带或无效返回 `401 {"error":"api key required"}`。
+- **同源画廊**：来自本站画廊的同源请求（`Origin` / `Referer` 匹配公开 origin）无需 API Key，保证前台正常加载。
+- **Turnstile 绕过**：默认开启。开启 Turnstile 时，API 请求默认绕过 Turnstile；关闭「API 请求绕过 Turnstile」后，除 `/api/config/turnstile` 外的公开 API 需要携带有效的 `X-Turnstile-Token`，服务端通过 Cloudflare `siteverify` 校验，失败返回 `403 {"error":"turnstile required"}`。
+- **密钥管理**：后台生成或轮换 API Key，明文只在生成时显示一次，数据库仅保存 SHA-256 哈希与前缀。
+- **配置接口**：`GET /api/config/turnstile` 在默认情况下响应保持 `{siteKey}`；当关闭 API Turnstile 绕过且 Turnstile 启用时额外返回 `requireToken: true`，供画廊获取验证 token。
+
+> API Key 与同源放行用于限制普通外部客户端调用；如需更强的访问隔离，请结合网关、WAF 或独立鉴权层。
+
 ### 认证 API
 
 | 方法 | 路径 | 说明 |
@@ -222,8 +244,11 @@ flowchart LR
 | GET/POST | `/api/admin/pentas` | 全部记录 / 新增记录 |
 | PUT/DELETE | `/api/admin/pentas/:id` | 更新 / 删除记录 |
 | GET | `/api/admin/visibility` | 返回 `{privateIds}` |
-| GET | `/api/admin/upload-token` | 获取 Blob 上传地址 |
-| GET/PUT | `/api/admin/config/turnstile` | 读取 / 保存 Turnstile 配置 |
+| GET | `/api/admin/upload-token` | 获取上传地址（S3 启用时返回 S3 预签名 PUT，否则返回 Blob 预签名） |
+| GET/PUT | `/api/admin/config/turnstile` | 读取 / 保存 Turnstile 配置（含可选 Secret Key，读取时不返回明文） |
+| GET/PUT | `/api/admin/config/api` | 读取 / 保存 API Key 认证与 Turnstile 绕过设置 |
+| POST | `/api/admin/config/api/rotate` | 生成 / 轮换 API Key，明文仅返回一次 |
+| GET/PUT | `/api/admin/config/s3` | 读取 / 保存 S3 兼容存储配置（读取时不返回 Secret Access Key） |
 | PUT | `/api/admin/account/password` | 修改当前账号密码 |
 | POST | `/api/admin/account/2fa/setup` | 生成 TOTP 密钥与二维码 |
 | POST | `/api/admin/account/2fa/enable` | 校验验证码并启用 2FA，返回恢复码 |
@@ -241,9 +266,11 @@ flowchart LR
 上传流程：
 
 1. `GET /api/admin/upload-token?key=20261227-LeeSin&content-type=image/png`
-2. 返回 `{uploadUrl, url, key, expires}`，`uploadUrl` 10 分钟内有效
+2. 返回 `{uploadUrl, url, key, expires, provider}`，`provider` 为 `s3` 或 `blob`，`uploadUrl` 10 分钟内有效
 3. 浏览器 `PUT uploadUrl`，`Content-Type` 与申请时一致
 4. 将返回的 `url` 保存到记录的 `imageUrl`
+
+S3 兼容存储配置字段：`enabled`、`endpoint`、`region`、`bucket`、`accessKeyId`、`secretAccessKey`、`publicBaseUrl`、`prefix`、`forcePathStyle`。`secretAccessKey` 仅保存在服务端；更新时留空表示保留现有密钥，`clearSecret: true` 可清除。`forcePathStyle` 默认开启，适合 MinIO / R2 / COS；AWS S3 虚拟主机风格可关闭。`publicBaseUrl` 可填写 CDN 或公开 Bucket 地址，留空时按 endpoint 与 bucket 推导。
 
 ## 数据与存储
 
@@ -276,11 +303,20 @@ flowchart LR
 - 私有/未引用图片：需要登录，响应 `Cache-Control: private, no-store`
 - 删除记录时尽力删除对应 Blob 图片
 
+### S3 兼容存储
+
+- 支持 AWS S3、Cloudflare R2、MinIO、腾讯云 COS S3 API 及其他 S3 兼容服务
+- 通过 `aws4fetch` 生成 10 分钟有效的预签名 PUT URL，浏览器直传，不经过 Cloud Functions
+- Key 格式：`<prefix><日期>-<英雄>-<8位随机>.<ext>`，`prefix` 默认 `images/`
+- 需为 Bucket 配置允许本站 `PUT` 与 `Content-Type` 的 CORS 规则
+- 公开访问地址由 `publicBaseUrl` 或 endpoint/bucket 推导；私有 Bucket 需配置公开读或 CDN
+- 删除记录不会自动删除 S3 对象（避免误删外部存储），可在对象存储侧按需清理
+
 ### 外部图片
 
 - 已有外部图片 URL 可直接保存到 `imageUrl`，按原样展示
 - 对配置的历史 CDN 图片，可使用 `imageMogr2` 生成 480/800/1200w WebP 缩略图，灯箱使用 1920w WebP
-- 新上传统一走 Blob，无需配置对象存储密钥
+- 新上传默认走 Blob；启用 S3 兼容存储后走 S3，无需修改前台代码
 
 ## 性能
 
@@ -306,7 +342,7 @@ npm run dev                   # makers dev，需要登录并关联项目
 
 ## 测试
 
-`npm test` 覆盖 13 个用例：
+`npm test` 覆盖 15 个用例：
 
 1. 14 个公开 API 响应与 fixture 逐字节一致
 2. 缓存头、ETag、弱/强 `If-None-Match` 304、CORS、`no-store`
@@ -321,12 +357,18 @@ npm run dev                   # makers dev，需要登录并关联项目
 11. Passkey 选项与账号 Passkey 管理
 12. 用户创建、列表、重置密码与删除
 13. 旧版 `sha256$` 密码首次登录升级为 scrypt
+14. API Key 认证、同源放行、轮换与 Turnstile 绕过 / 严格校验
+15. S3 兼容配置、预签名上传 token、虚拟主机风格与 Blob 回退
 
 ## 已知限制
 
 - 私有记录若引用外部图片 URL，外部 CDN 地址本身仍可能被直接访问；私有化只隐藏元数据与 API 可见性
 - 公开 Blob 图片缓存 60 秒，切换私有后 CDN 可能有最多约 60 秒延迟
 - 上传后取消弹窗会留下未引用的 Blob 图片（按私有处理，公开不可访问，无自动清理）
+- S3 上传依赖 Bucket CORS 配置；不同 S3 实现的 endpoint、path-style 与公开访问地址需按实际服务验证
+- 删除记录不会自动删除 S3 对象
+- 关闭 API Turnstile 绕过时，需要配置 `TURNSTILE_SECRET_KEY` 或后台 Secret Key，否则 API 请求无法通过校验
+- API Key 的同源放行基于 `Origin` / `Referer`，主要用于方便画廊访问，不等同于强访问控制
 - `ADMIN_PASSWORD` 环境变量优先于后台修改的密码
 - Passkey 需要 HTTPS 安全上下文（`localhost` 除外）
 - WebAuthn 依赖使 Cloud Functions 构建产物较大，冷启动表现取决于平台配置
