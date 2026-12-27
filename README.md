@@ -1,129 +1,170 @@
 # Penta Gallery
 
-英雄联盟五杀（Pentakill）截图图集。部署在 EdgeOne Makers（原 EdgeOne Pages），数据存储于 EdgeOne Makers PostgreSQL（多个项目共用的 `eallion` 数据库，本项目表前缀 `penta_`），新上传图片存储于 EdgeOne Blob，历史图片继续使用腾讯云 COS（`images.eallion.com`）。
+一个面向游戏截图与相册场景的开源图集应用：响应式画廊、筛选与灯箱、公开/私有可见性、Blob 图片上传、多账号管理后台、TOTP 2FA 与 Passkey 登录。
 
-公开 API 的响应体与旧版本保持逐字节一致，可直接供博客构建等外部程序引用。
+项目基于 EdgeOne Makers 构建，使用静态资源 + Cloud Functions + PostgreSQL + Blob，无前端构建步骤，无运行时第三方 CDN 依赖。
+
+## 特性
+
+- **画廊**：统计、按年份/英雄/地图筛选、排序、大图模式、无限滚动、随机一条、PhotoSwipe 灯箱
+- **图片**：新上传图片通过 Blob 预签名直传；支持外部图片 URL；历史 CDN 图片可使用图片处理参数生成 WebP 缩略图
+- **可见性**：记录默认公开，可切换为私有；私有记录从公开 API 与画廊隐藏，私有图片需要登录后访问
+- **管理后台**：记录增删改查、搜索排序、图片上传与预览、Public / Private 切换、Turnstile 配置
+- **账号系统**：多账号、scrypt 密码哈希、HttpOnly Cookie 会话、用户管理
+- **双重验证**：TOTP 2FA（二维码绑定、一次性恢复码、防重放）与 Passkey / WebAuthn 登录
+- **性能**：PostgreSQL 索引与分页、计数函数、ETag/304、CDN 缓存头、响应式 WebP 图片
+- **部署**：优先通过 EdgeOne Makers 控制台导入 Git 仓库部署；数据库迁移随部署自动执行
+
+## 技术栈
+
+- **运行时**：EdgeOne Makers Cloud Functions（Node.js 20+）
+- **API**：Hono 4、Zod 4、`@hono/zod-validator`
+- **数据库**：EdgeOne Makers PostgreSQL，`@edgeone/makers-pg`
+- **存储**：EdgeOne Blob，`@edgeone/pages-blob`
+- **认证**：`@simplewebauthn/server`、`@simplewebauthn/browser`、`otpauth`、`qrcode`
+- **前端**：Alpine.js 3、PhotoSwipe 5（均已 vendored）
+- **测试**：Node.js 内置 `node:test`
 
 ## 架构
 
-```
-Browser
-  ├─ 静态页面 index.html / admin/index.html
-  ├─ Alpine.js 3 + PhotoSwipe 5（已 vendored，无运行时 CDN 依赖）
-  ├─ /api/*  → Cloud Functions（Node.js 20 + Hono 4 + Zod 4）→ PostgreSQL（penta_* 表）
-  │              └─ penta_pentas / penta_settings
-  ├─ /img/*  → Cloud Functions → Blob store "penta"
-  └─ images.eallion.com（历史截图，COS 图片处理生成 WebP 缩略图）
+```mermaid
+flowchart LR
+  Browser[浏览器] --> Static[public/ 静态资源]
+  Browser --> API[/api/* Cloud Functions/]
+  Browser --> IMG[/img/* Cloud Functions/]
+  API --> PG[(PostgreSQL penta_*)]
+  IMG --> PG
+  IMG --> Blob[(Blob store)]
 ```
 
-- **EdgeOne Makers**：静态资源 + Cloud Functions + PostgreSQL + Blob
-- **Cloud Functions（Node.js v20.x）**：`/api/*` 使用 Hono 框架模式，`/img/*` 使用 `onRequest` 处理器
-- **Hono 4.13.28**：路由、CORS、ETag/304
-- **Zod 4 + @hono/zod-validator**：查询参数与请求体校验
-- **@edgeone/makers-pg 0.0.2**：PostgreSQL HTTPS Data API 客户端（仅在 Cloud Functions 使用 `PENTA_SECRET_KEY`）
-- **@edgeone/pages-blob 0.0.21**：Blob 预签名上传、读取、删除
-- **Alpine.js 3.17.6 + @alpinejs/intersect**：画廊与后台交互
-- **PhotoSwipe 5.4.4**：灯箱
-- 无 Service Worker、无前端构建步骤、无运行时第三方 CDN 依赖
+- `public/`：画廊、管理后台、CSS、JS 与 vendored 依赖
+- `cloud-functions/api/[[default]].js`：`/api/*` 入口，Hono 框架模式
+- `cloud-functions/img/[[default]].js`：`/img/*` 入口，`onRequest` 处理器
+- `lib/`：API、数据、图片、账号、2FA、Passkey 等共享逻辑
+- `db/migrations/`：PostgreSQL 幂等迁移
+- `edgeone.json`：静态资源缓存头与 PostgreSQL 迁移配置
 
 ## 目录结构
 
-```
-/
-├── public/                       # 静态资源（EdgeOne Makers 静态资源目录）
+```text
+.
+├── public/                       # 静态资源目录
 │   ├── index.html                # 画廊首页
 │   ├── admin/index.html          # 管理后台
 │   ├── css/
-│   │   ├── style.css             # 画廊样式（暗色主题、Grid、灯箱）
-│   │   └── admin.css             # 后台样式
 │   └── js/
-│       ├── media.js              # 图片 URL / srcset / 日期格式化
-│       ├── gallery.js            # 画廊（Alpine、无限滚动、筛选、灯箱）
-│       ├── admin.js              # 后台（登录、CRUD、上传、可见性、设置）
-│       └── vendor/               # Alpine.js、Alpine Intersect、PhotoSwipe
+│       └── vendor/               # Alpine.js、PhotoSwipe、SimpleWebAuthn
 ├── cloud-functions/
-│   ├── api/[[default]].js        # /api/* 入口（Hono 框架模式）
-│   └── img/[[default]].js        # /img/* 入口（onRequest 处理器）
+│   ├── api/[[default]].js        # /api/* 入口
+│   └── img/[[default]].js        # /img/* 入口
 ├── lib/
-│   ├── app.js                    # Hono API 应用（公开 + 管理）
+│   ├── app.js                    # Hono API 应用
+│   ├── data.js                   # 图集数据、统计与查询
 │   ├── images.js                 # Blob 图片服务与访问控制
-│   ├── data.js                   # PostgreSQL 数据、统计、查询
-│   ├── settings.js               # penta_settings 配置与 Data Dragon 缓存
-│   ├── auth.js                   # 管理员认证与密码哈希
+│   ├── settings.js               # 配置与 Data Dragon 缓存
+│   ├── accounts.js               # 用户、会话、恢复码、Passkey 存储
+│   ├── auth-routes.js            # 登录、2FA、Passkey 登录、初始化
+│   ├── account-routes.js         # 账号、2FA、Passkey、用户管理
+│   ├── crypto.js / http.js       # 密码哈希、Cookie、Origin 校验
+│   ├── totp.js / webauthn.js     # TOTP 与 WebAuthn 封装
 │   └── clients.js                # PostgreSQL / Blob 客户端
-├── db/
-│   └── migrations/
-│       └── 0001_penta.sql        # penta_* 表、索引、函数与授权（幂等）
+├── db/migrations/
+│   ├── 0001_penta.sql            # 图集与配置表
+│   └── 0002_accounts.sql         # 账号、会话、2FA、Passkey 表
 ├── tests/
-│   ├── api.test.mjs              # node:test API 测试
-│   ├── mock-server.mjs           # 本地 mock 服务器（内存 PostgreSQL/Blob）
+│   ├── api.test.mjs              # API 与账号系统测试
+│   ├── mock-server.mjs           # 本地 mock 服务器
 │   ├── mock-pg.mjs / mock-blob.mjs
-│   └── fixtures/                 # 线上公开 API 响应快照
-├── edgeone.json                  # EdgeOne Makers 配置
+│   └── fixtures/                 # 公开 API 响应快照
+├── edgeone.json
 ├── package.json
 └── README.md
 ```
 
-## 功能
+## 面板部署
 
-### 画廊首页
+推荐在 EdgeOne Makers 控制台完成部署，无需本地构建服务器。
 
-- **统计**：Pentas / Champions / Years
-- **筛选**：Year、Champion、Map、Sort（Newest / Oldest）
-- **大图模式**：列数减半，状态保存在 `localStorage`
-- **无限滚动**：每页 20 条，Alpine `x-intersect` 触底加载
-- **随机一条**：`/api/pentas/random`，用 PhotoSwipe 打开
-- **PhotoSwipe 灯箱**：caption 显示 `name — title — date — map`，支持键盘、滑动、缩放
-- **响应式图片**：`srcset` 480/800/1200w WebP（COS 图片处理），灯箱使用 1920w WebP q85；Blob 图片直接使用原图
-- **Turnstile 人机验证**（可选）：配置后首次访问显示验证，通过后 24 小时内免验证
-- 暗色主题、骨架屏、空状态、错误重试、`prefers-reduced-motion`
+### 1. 创建项目
 
-### 管理后台 `/admin/`
+1. 在 EdgeOne Makers 控制台新建项目，导入本仓库的 Git 地址。
+2. 构建配置保持默认即可：
+   - 静态资源目录：`public/`
+   - Functions 目录：`cloud-functions/`
+   - Node.js 版本：20 或更高
+   - 无需额外构建命令
+3. 部署后，静态页面由 `public/` 提供，`/api/*` 与 `/img/*` 由 Cloud Functions 处理。
 
-- 密码登录，token 存于 `sessionStorage`
-- 表格搜索、按 ID / Champion / Title / Map / Date 排序
-- 新增、编辑、删除记录
-- 输入 Hero ID 自动填充 Champion / 中文名 / 称号（Data Dragon）
-- 图片上传：Blob 预签名 PUT 直传，自动填入 `/img/...` URL 并预览
-- **Public / Private** 一键切换
-- 设置：Turnstile 开关与 Site Key、修改密码
-- 提示：若控制台设置了 `ADMIN_PASSWORD`，其优先级高于后台修改的密码
+### 2. 绑定 PostgreSQL
 
-### 公开 / 非公开
+1. 在项目的数据库面板创建或选择一个 PostgreSQL 数据库，绑定别名设为 `PENTA`。
+2. 绑定后平台会注入 `PENTA_URL`、`PENTA_PUBLISHABLE_KEY`、`PENTA_SECRET_KEY`。
+3. `edgeone.json` 已配置 `integrations.postgres.migrations: "db/migrations"`，部署时会自动执行迁移；也可以在数据库面板手动执行 `db/migrations/*.sql`。
+4. 所有表、函数和索引均使用 `penta_` 前缀，可与同一数据库中的其他项目共存。
 
-- 每条记录默认公开；后台可切换为私有
-- 私有记录不会出现在 `/api/pentas`、`/api/pentas/stats`、`/api/pentas/random`、`/api/pentas/:id`（返回 404），仅在 `/api/admin/pentas` 中可见
-- 私有记录的 Blob 图片 `/img/<key>` 需要管理员 `Authorization: Bearer {token}`，否则返回 404；未被任何记录引用的 Blob 图片同样按私有处理
-- 历史 `images.eallion.com` 图片：私有记录只隐藏元数据，外部 CDN URL 本身无法撤回；如需彻底隐藏请删除或替换该图片
-- 公开 API 响应体与旧版本逐字节一致（`tests/fixtures/` 来自线上抓取）
+### 3. 绑定 Blob
 
-## API 文档
+1. 在存储面板创建或选择 Blob store，名称设为 `penta`，一致性选择 `strong`。
+2. 新上传图片通过预签名 URL 直传，读取与删除由 Cloud Functions 完成。
+
+### 4. 环境变量
+
+| 变量 | 必填 | 说明 |
+|------|------|------|
+| `PENTA_URL` | 是 | PostgreSQL Data API 地址，绑定数据库后自动注入 |
+| `PENTA_SECRET_KEY` | 是 | PostgreSQL service_role key，仅在服务端使用，禁止暴露到浏览器 |
+| `PENTA_PUBLISHABLE_KEY` | 否 | 可公开的 anon key，本项目服务端不使用 |
+| `TURNSTILE_SITE_KEY` | 否 | Cloudflare Turnstile site key；配置后画廊首次访问显示人机验证 |
+| `ADMIN_PASSWORD` | 否 | 为 `admin` 账号设置覆盖密码；设置后优先于数据库中的密码，可用于找回访问 |
+
+### 5. 初始化管理员
+
+- 首次部署且数据库中没有用户时，访问 `/admin/` 会进入初始化流程，创建首个管理员账号。
+- 已有用户时直接使用原账号密码登录；如果忘记密码，可在控制台设置 `ADMIN_PASSWORD` 临时覆盖，或重置数据库中的密码哈希。
+- Passkey 登录需要 HTTPS（`localhost` 除外）。
+
+### 6. 自定义域名
+
+在项目域名面板绑定自定义域名并按提示配置 DNS 与证书即可。公开站点与 `/admin/` 使用同一域名。
+
+## 账号与安全
+
+- **多账号**：用户名统一小写，支持创建、列表、重置密码、删除；当前账号角色均为 `admin`，不能删除当前账号或最后一个账号。
+- **密码**：使用 Node.js `scrypt` 加盐哈希；兼容旧版 `sha256$` 哈希，首次登录自动升级为 scrypt。
+- **会话**：登录后签发 HttpOnly Cookie `penta_session`（30 天，SameSite=Lax，HTTPS 下 Secure）；同时兼容 `Authorization: Bearer` 访问 API 与私有图片。
+- **CSRF**：所有非 GET 请求校验 `Origin` 与公开 origin 一致；`/api/auth/*` 与 `/api/admin/*` 响应 `Cache-Control: no-store`。
+- **TOTP 2FA**：支持二维码绑定、6 位验证码登录、8 个一次性恢复码、防重放与 5 次失败限制。
+- **Passkey**：支持注册、列表、删除，以及输入用户名或 discoverable passkey 登录；Passkey 登录视为 MFA。
+- **私有图片**：`/img/<key>` 下私有或未被引用的 Blob 图片需要登录会话或 Bearer，否则返回 404。
+- **密码修改**：修改密码会注销该账号的其他会话；删除用户会级联删除其 Passkey、恢复码、会话与 challenge。
+
+## API
 
 ### 公开 API
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/pentas` | 分页查询，支持筛选和排序 |
-| GET | `/api/pentas/stats` | 统计数据 + 筛选选项（years / champions / maps） |
-| GET | `/api/pentas/random` | 随机一条（`Cache-Control: no-store`） |
-| GET | `/api/pentas/:id` | 单条详情 |
-| GET | `/api/config/turnstile` | 返回 Turnstile site key（`no-store`） |
-| GET | `/api/lol/champion/:id` | 英雄中英文信息（Data Dragon，`penta_settings` 缓存 24h） |
+| GET | `/api/pentas` | 分页查询，支持筛选与排序 |
+| GET | `/api/pentas/stats` | 统计数据与筛选选项 |
+| GET | `/api/pentas/random` | 随机一条公开记录 |
+| GET | `/api/pentas/:id` | 单条公开记录 |
+| GET | `/api/config/turnstile` | Turnstile 配置 |
+| GET | `/api/lol/champion/:id` | 英雄中英文信息（Data Dragon，缓存 24 小时） |
 
 `GET /api/pentas` 查询参数：
 
 | 参数 | 说明 | 示例 |
 |------|------|------|
-| `limit` | 每页数量（默认 50） | `limit=20` |
-| `page` | 页码（默认 1） | `page=2` |
-| `sort` | 排序方向 | `asc` 或 `desc`（默认 `desc`） |
+| `limit` | 每页数量，默认 50 | `limit=20` |
+| `page` | 页码，默认 1 | `page=2` |
+| `sort` | 排序方向：`asc` / `desc` | `sort=desc` |
 | `year` | 按年份筛选 | `year=2025` |
 | `champion` | 按英雄筛选 | `champion=LeeSin` |
 | `map` | 按地图筛选 | `map=嚎哭深渊` |
 | `title` | 按称号筛选 | `title=盲僧` |
 | `name` | 按中文名筛选 | `name=李青` |
 
-返回格式：
+响应示例：
 
 ```json
 {
@@ -136,7 +177,7 @@ Browser
       "title": "探险家",
       "date": "2022-02-08T16:32:04",
       "screenshot": "ec2d1f01-5246-4b12-b479-e6cbe304dd13.jpg",
-      "imageUrl": "https://images.eallion.com/images/penta/screenshot/20220208-Ezreal.jpg",
+      "imageUrl": "https://cdn.example.com/penta/20220208-Ezreal.jpg",
       "map": "嚎哭深渊"
     }
   ],
@@ -151,65 +192,80 @@ Browser
 
 缓存与协商：
 
-- 公开 GET 响应：`Cache-Control: public, max-age=30, s-maxage=60`
-- 弱 ETag（`W/"<sha1>"`），`If-None-Match` 命中返回 `304`
+- 公开 GET：`Cache-Control: public, max-age=30, s-maxage=60`
+- 随机接口：`Cache-Control: no-store`
+- 弱 ETag，支持 `If-None-Match` 返回 `304`
 - CORS：`Access-Control-Allow-Origin: *`
 - 错误响应：`Cache-Control: no-store`
 
-### 管理 API
-
-需要 `Authorization: Bearer {token}` 请求头（登录接口除外）。
+### 认证 API
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/api/admin/login` | 登录，body `{password}`，返回 `{token}` |
-| GET | `/api/admin/pentas` | 全部记录（含私有） |
-| GET | `/api/admin/visibility` | 返回 `{privateIds: [...]}` |
-| POST | `/api/admin/pentas` | 新增记录，body 可含 `public: false` |
-| PUT | `/api/admin/pentas/:id` | 更新记录，body 可含 `public: true/false` |
-| DELETE | `/api/admin/pentas/:id` | 删除记录；若 `imageUrl` 为 `/img/...` 同时删除 Blob 图片 |
-| GET | `/api/admin/upload-token` | 获取 Blob 上传地址，query：`key`、`content-type` |
-| GET | `/api/admin/config/turnstile` | 读取 Turnstile 配置 |
-| PUT | `/api/admin/config/turnstile` | 保存 `{enabled, siteKey}` |
-| PUT | `/api/admin/config/password` | 修改密码，body `{currentPassword, newPassword}` |
+| GET | `/api/auth/status` | 当前登录状态与是否需要初始化 |
+| POST | `/api/auth/setup` | 无用户时创建首个管理员 |
+| POST | `/api/auth/login` | 用户名密码登录；启用 2FA 时返回 `{requires2fa:true}` |
+| POST | `/api/auth/2fa/verify` | 提交 TOTP 或恢复码完成登录 |
+| POST | `/api/auth/passkey/options` | 获取 Passkey 登录选项 |
+| POST | `/api/auth/passkey/verify` | 校验 Passkey 登录 |
+| POST | `/api/auth/logout` | 退出登录 |
+
+`/api/admin/login` 是 `/api/auth/login` 的兼容别名。
+
+### 管理 API
+
+需要登录会话 Cookie 或 `Authorization: Bearer <token>`。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/admin/me` | 当前用户、2FA 状态与 Passkey 数量 |
+| GET/POST | `/api/admin/pentas` | 全部记录 / 新增记录 |
+| PUT/DELETE | `/api/admin/pentas/:id` | 更新 / 删除记录 |
+| GET | `/api/admin/visibility` | 返回 `{privateIds}` |
+| GET | `/api/admin/upload-token` | 获取 Blob 上传地址 |
+| GET/PUT | `/api/admin/config/turnstile` | 读取 / 保存 Turnstile 配置 |
+| PUT | `/api/admin/account/password` | 修改当前账号密码 |
+| POST | `/api/admin/account/2fa/setup` | 生成 TOTP 密钥与二维码 |
+| POST | `/api/admin/account/2fa/enable` | 校验验证码并启用 2FA，返回恢复码 |
+| POST | `/api/admin/account/2fa/disable` | 校验密码并关闭 2FA |
+| GET | `/api/admin/account/passkeys` | 当前账号 Passkey 列表 |
+| POST | `/api/admin/account/passkeys/options` | 获取 Passkey 注册选项 |
+| POST | `/api/admin/account/passkeys/verify` | 完成 Passkey 注册 |
+| DELETE | `/api/admin/account/passkeys/:id` | 删除 Passkey |
+| GET/POST | `/api/admin/users` | 用户列表 / 创建用户 |
+| PUT | `/api/admin/users/:id/password` | 重置用户密码 |
+| DELETE | `/api/admin/users/:id` | 删除用户 |
+
+`/api/admin/config/password` 是 `/api/admin/account/password` 的兼容别名。
 
 上传流程：
 
 1. `GET /api/admin/upload-token?key=20261227-LeeSin&content-type=image/png`
-2. 返回 `{uploadUrl, url, key, expires}`（`uploadUrl` 10 分钟有效）
+2. 返回 `{uploadUrl, url, key, expires}`，`uploadUrl` 10 分钟内有效
 3. 浏览器 `PUT uploadUrl`，`Content-Type` 与申请时一致
-4. 将 `url`（`/img/images/20261227-LeeSin-<8位随机>.<ext>`）保存到记录的 `imageUrl`
+4. 将返回的 `url` 保存到记录的 `imageUrl`
 
 ## 数据与存储
 
 ### PostgreSQL
 
-多个项目共用 `eallion` 数据库（`makers-e3vcil9d`），本项目绑定别名 `PENTA`，所有对象使用 `penta_` 前缀，避免与其他项目的 `favorite_*`、`links_*` 表冲突。
-
-绑定后 Cloud Functions 可读取：
-
-- `PENTA_URL`：Data API 地址
-- `PENTA_PUBLISHABLE_KEY`：可公开的 anon key（本项目服务端不使用）
-- `PENTA_SECRET_KEY`：service_role key，仅在 Cloud Functions 使用，禁止暴露到浏览器
-
-表结构（`db/migrations/0001_penta.sql`，幂等）：
+所有对象使用 `penta_` 前缀，启用 RLS 并仅授权 `service_role`。
 
 | 对象 | 说明 |
 |------|------|
-| `penta_pentas` | 记录主表：`id`、`hero_id`、`name`、`champion`、`title`、`map`、`date`、`date_ts`、`year`、`screenshot`、`image_url`、`blob_key`、`is_public`、`data json`、`created_at`、`updated_at` |
-| `penta_pentas_id_seq` | ID 序列，替代旧 KV 的 `pentas:counter` |
-| `penta_settings` | 配置表：`key`、`value json`、`updated_at`；键为 `admin`、`turnstile`、`champions` |
-| `penta_next_id()` | 返回下一个记录 ID |
-| `penta_set_sequence(integer)` | 迁移后同步 ID 序列 |
-| `penta_count_pentas(...)` | 公开记录计数（支持 champion / year / map / title / name 筛选） |
-| `penta_random_penta()` | 随机返回一条公开记录 |
+| `penta_pentas` | 图集记录：`id`、`hero_id`、`name`、`champion`、`title`、`map`、`date`、`date_ts`、`year`、`screenshot`、`image_url`、`blob_key`、`is_public`、`data json`、`created_at`、`updated_at` |
+| `penta_settings` | 配置表：`key`、`value json`、`updated_at` |
+| `penta_users` | 用户账号与密码哈希、TOTP 状态 |
+| `penta_recovery_codes` | 一次性恢复码哈希 |
+| `penta_passkeys` | Passkey 凭据、公钥、计数器与名称 |
+| `penta_sessions` | 会话 token 哈希、登录方式与过期时间 |
+| `penta_login_challenges` | 2FA 登录 challenge 与尝试次数 |
+| `penta_webauthn_challenges` | WebAuthn 注册/认证 challenge |
 
-- `penta_pentas.data` 保存原始记录对象（`json` 而非 `jsonb`），保证公开 API 的字段顺序与旧版逐字节一致
-- `penta_pentas.is_public` 替代旧 KV 的 `pentas:private`
-- 公开列表按 `date_ts` 排序、`id` 升序作为并列时的稳定顺序；`date_ts` 由 `date` 解析（无时区日期按 UTC 处理）
-- 索引：公开记录的 `date_ts desc/asc`、`champion`、`year`、`map`、`title`、`name`，以及 `blob_key`
-- 迁移：`makers db sql makers-e3vcil9d -f db/migrations/0001_penta.sql --json`；`edgeone.json` 的 `integrations.postgres.migrations` 指向 `db/migrations`
-- 旧 KV 数据已迁移到 PostgreSQL；原 KV 数据保留作为备份，不再被应用读写
+- `penta_pentas.data` 保存原始记录对象（`json` 而非 `jsonb`），保证公开 API 字段顺序稳定
+- 列表按 `date_ts` 排序，`id` 作为并列时的稳定顺序
+- 索引覆盖公开记录排序、筛选字段与 `blob_key`
+- 计数与随机查询分别使用 `penta_count_pentas`、`penta_random_penta`
 
 ### Blob
 
@@ -217,83 +273,64 @@ Browser
 - Key 格式：`images/<日期>-<英雄>-<8位随机>.<ext>`
 - 新上传通过 `createUploadUrl` 预签名直传，读取与删除通过 `@edgeone/pages-blob`
 - 公开图片：`Cache-Control: public, max-age=60, s-maxage=60`
-- 私有/未引用图片：需管理员 token，响应 `Cache-Control: private, no-store`
+- 私有/未引用图片：需要登录，响应 `Cache-Control: private, no-store`
 - 删除记录时尽力删除对应 Blob 图片
 
-### 历史 COS 图片
+### 外部图片
 
-- 现有 `images.eallion.com` URL 保持不变
-- 缩略图使用 COS 图片处理参数：`?imageMogr2/thumbnail/640x/quality/80/format/webp`
-- 后台已移除 COS 配置与 COS 直传；`config:cos` KV 键不再使用
-- 新上传统一走 Blob，不再需要 COS 密钥
-
-> 为什么改用 PostgreSQL：多个项目共用一个 PostgreSQL 实例，本项目通过 `penta_` 前缀隔离；相比 KV 全量读取，PostgreSQL 索引查询、计数函数和分页可以显著降低每次请求的数据量与延迟。
+- 已有外部图片 URL 可直接保存到 `imageUrl`，按原样展示
+- 对配置的历史 CDN 图片，可使用 `imageMogr2` 生成 480/800/1200w WebP 缩略图，灯箱使用 1920w WebP
+- 新上传统一走 Blob，无需配置对象存储密钥
 
 ## 性能
 
-基于线上 133 条数据实测：
-
-- 首屏 20 张图：原图合计 **27.63 MB** → 480w WebP 约 **469 KB（约 60x）**，800w WebP 约 **998 KB（约 28x）**
+- 首屏 20 张图：原图合计约 **27.63 MB** → 480w WebP 约 **469 KB（约 60x）**，800w WebP 约 **998 KB（约 28x）**
 - 灯箱 1920w WebP q85：比原图小 **1.8–10x**
-- 公开 API：20 条约 4.6 KB；ETag/304 + CDN 缓存；线上基线 TTFB 35–400 ms
-- PostgreSQL：列表查询只取当前页的 `data`，计数走 `penta_count_pentas`，筛选/排序命中 `penta_pentas` 索引，不再读取整份 KV 数组
-- 静态资源：Alpine 约 56 KB、Alpine Intersect 约 2 KB、PhotoSwipe 约 75 KB（打开灯箱时按需加载）、画廊业务 JS 约 10 KB；`/js/*`、`/css/*` 由 `edgeone.json` 设置 `max-age=86400`
-- 移除 Service Worker，改用浏览器 HTTP 缓存 + CDN + 响应式图片
+- 公开 API：20 条约 4.6 KB；ETag/304 + CDN 缓存
+- PostgreSQL：列表只取当前页 `data`，计数走 `penta_count_pentas`，筛选/排序命中索引
+- 静态资源：`/js/*`、`/css/*` 设置 `max-age=86400`；无 Service Worker，使用浏览器缓存 + CDN
 
 ## 本地开发
 
 ```bash
 npm install
-makers env pull -f .env       # 拉取 PENTA_* 等环境变量（.env 已 gitignore）
-npm test                      # node --test tests/（8 个用例，Node 20+）
-npm run dev                   # makers dev（需登录并已 link 项目，连接真实 PostgreSQL/Blob）
+npm test                      # node --test tests/，Node 20+
 node tests/mock-server.mjs    # 本地 mock 服务器，默认 http://127.0.0.1:8097
+npm run dev                   # makers dev，需要登录并关联项目
 ```
 
-- `makers dev` 连接真实 PostgreSQL/Blob，**不要**在开发服务器上调用写接口，以免污染线上数据
-- `tests/mock-server.mjs` 使用内存 PostgreSQL/Blob 与 `tests/fixtures/`，支持 `PORT`、`TURNSTILE_KEY` 环境变量
-- `makers build` / `makers validate` 用于构建与配置校验
-- Cloud Functions 运行时为 Node.js v20.x；`package.json` 的 `engines.node` 为 `>=20.0.0`
-- 浏览器 UI 测试可使用 Playwright（未提交到仓库）
-
-## 部署
-
-- EdgeOne Makers 项目：`penta`（`pages-riwzygncemoy`），关联 CNB 仓库 `cnb.cool/eallion/penta`
-- 推送到 CNB `main` 后，`.cnb.yml` 触发 EdgeOne Pages 构建部署；GitHub 仓库 `eallion/penta` 作为源码镜像与 PR 审核入口
-- 绑定：PostgreSQL `eallion`（`makers-e3vcil9d`）别名 `PENTA`；Blob store `penta`；环境变量 `TURNSTILE_SITE_KEY`、可选 `ADMIN_PASSWORD`
-- `edgeone.json`：`entry: "."`，`integrations.postgres.migrations: "db/migrations"`，`/js/*` 与 `/css/*` 缓存头
-- 注意：CNB 关联项目不支持 `makers deploy` 直接上传（`PROJECT_PROVIDER_UNSUPPORTED`），需通过 CNB `main` 推送部署
+- mock server 默认管理员：`admin` / `test1234`（仅本地测试）
+- `makers dev` 会连接真实 PostgreSQL / Blob，请勿在开发服务器上写入生产数据
+- `makers build` / `makers validate` 用于本地构建与配置校验
+- `.env` 已加入 `.gitignore`；可使用 `makers env pull -f .env` 拉取环境变量
 
 ## 测试
 
-`npm test` 覆盖：
+`npm test` 覆盖 13 个用例：
 
-1. 14 个公开 API 响应与线上 fixture 逐字节一致
+1. 14 个公开 API 响应与 fixture 逐字节一致
 2. 缓存头、ETag、弱/强 `If-None-Match` 304、CORS、`no-store`
 3. 私有记录从列表、统计、随机、按 ID 查询中隐藏
-4. 管理员登录、token 校验、`ADMIN_PASSWORD` 环境变量优先
+4. 管理员登录、Cookie 会话、`ADMIN_PASSWORD` 覆盖与 Origin 校验
 5. 管理 CRUD 字段形状与公开/私有切换
 6. 上传 token、Blob 图片读取、私有图片访问控制、孤儿图片、路径校验
 7. Turnstile 配置与修改密码
 8. Turnstile site key 环境变量回退
-
-## 从旧版本迁移
-
-- 旧版按路由拆分的 Edge Functions 迁移为 Cloud Functions：`cloud-functions/api/[[default]].js`（Hono 框架模式）+ `cloud-functions/img/[[default]].js`（`onRequest` 处理器）
-- 共享逻辑从 `edge-functions/_lib/*` 迁移到 `lib/*`；数据层从 KV 改为 PostgreSQL（`@edgeone/makers-pg`）
-- KV 数据一次性迁移到 `penta_pentas` / `penta_settings`：133 条记录、`admin` / `turnstile` / `champions` 配置；ID 序列设置为 `max(id) + 1`
-- 原 KV 数据保留作为备份，不再被应用读写
-- 公开 API 响应体不变（由 fixture 测试保证）
-- 删除 `edge-functions/`、`tests/mock-kv.mjs`；新增 `db/migrations/0001_penta.sql`、`tests/mock-pg.mjs`
+9. 首次初始化、退出登录
+10. 2FA 设置、TOTP 登录、恢复码与防重放
+11. Passkey 选项与账号 Passkey 管理
+12. 用户创建、列表、重置密码与删除
+13. 旧版 `sha256$` 密码首次登录升级为 scrypt
 
 ## 已知限制
 
-- `eallion` 数据库由多个项目共用，只能操作 `penta_*` 对象，不要修改其他项目的表
-- 私有记录若引用外部 `images.eallion.com` 图片，CDN URL 本身仍可能被直接访问，仅元数据从公开 API/画廊隐藏
+- 私有记录若引用外部图片 URL，外部 CDN 地址本身仍可能被直接访问；私有化只隐藏元数据与 API 可见性
 - 公开 Blob 图片缓存 60 秒，切换私有后 CDN 可能有最多约 60 秒延迟
-- `ADMIN_PASSWORD` 环境变量优先于后台修改的密码
-- 项目为 CNB 关联类型，无法用 `makers deploy -e preview` 做预览部署；Cloud Functions 在 `makers dev` 下已用真实 PostgreSQL/Blob 验证，生产运行时（Node.js 20 冷启动、Blob SDK 生产凭据、CDN 缓存行为）待 CNB 部署后确认
 - 上传后取消弹窗会留下未引用的 Blob 图片（按私有处理，公开不可访问，无自动清理）
+- `ADMIN_PASSWORD` 环境变量优先于后台修改的密码
+- Passkey 需要 HTTPS 安全上下文（`localhost` 除外）
+- WebAuthn 依赖使 Cloud Functions 构建产物较大，冷启动表现取决于平台配置
+- 使用 Git 集成部署时，`makers deploy` 直接上传可能受项目类型限制，优先使用控制台部署
 
 ## License
 
