@@ -1,0 +1,14 @@
+{
+  "status": 200,
+  "body": {
+    "id": 70,
+    "heroId": "81",
+    "name": "伊泽瑞尔",
+    "champion": "Ezreal",
+    "title": "探险家",
+    "date": "2022-02-08T16:32:04",
+    "screenshot": "ec2d1f01-5246-4b12-b479-e6cbe304dd13.jpg",
+    "imageUrl": "https://images.eallion.com/images/penta/screenshot/20220208-Ezreal.jpg",
+    "map": "嚎哭深渊"
+  }
+}

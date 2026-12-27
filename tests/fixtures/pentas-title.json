@@ -1,0 +1,123 @@
+{
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "id": 1,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2025-08-18T16:32:00.000Z",
+        "screenshot": "6ffd9ca0-624a-4814-8f28-7fee8cd3500d.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20250818-LeeSin.jpg",
+        "map": "莲华栈桥"
+      },
+      {
+        "id": 6,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2024-07-10T16:32:00.000Z",
+        "screenshot": "d7e8116b-2f1b-43aa-9297-1dc121856e2e.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240710-LeeSin.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 11,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2024-05-16T16:32:00.000Z",
+        "screenshot": "https://images.eallion.com/images/penta/screenshot/20240615-1-LeeSin.png",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240615-1-LeeSin.png",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 12,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2024-05-16T16:32:00.000Z",
+        "screenshot": "https://images.eallion.com/images/penta/screenshot/20240615-2-LeeSin.png",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240615-2-LeeSin.png",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 23,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2024-04-10T16:32:04",
+        "screenshot": "29fbe478-331b-45ef-a1aa-c28883fb32d6.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240410-LeeSin.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 31,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2024-01-26T16:32:04",
+        "screenshot": "67808773-9c30-418c-a328-08c1a7764ba0.webp",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240126-LeeSin.webp",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 33,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2024-01-15T16:32:04",
+        "screenshot": "4cd75f11-a061-46d3-b409-12b2198deecd.webp",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240115-LeeSin.webp",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 34,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2024-01-13T16:32:04",
+        "screenshot": "a820c5d5-4bb9-41fc-b0e2-005c7af2b7b7.webp",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20240113-LeeSin.webp",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 46,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2023-10-24T16:32:04",
+        "screenshot": "32b85222-2301-4e84-8f00-7fd83c5f3ed0.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20231024-LeeSin.jpg",
+        "map": "嚎哭深渊"
+      },
+      {
+        "id": 49,
+        "heroId": "64",
+        "name": "李青",
+        "champion": "LeeSin",
+        "title": "盲僧",
+        "date": "2023-08-20T16:32:04",
+        "screenshot": "f305b1c7-eb69-41e7-a4c7-ea0e93ce76fc.jpg",
+        "imageUrl": "https://images.eallion.com/images/penta/screenshot/20230820-LeeSin.jpg",
+        "map": "嚎哭深渊"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 100,
+      "total": 10,
+      "totalPages": 1
+    }
+  }
+}

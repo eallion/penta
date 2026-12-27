@@ -4,210 +4,284 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Admin — Penta Gallery</title>
+  <meta name="robots" content="noindex">
   <link rel="icon" href="/favicon.png" type="image/png">
-  <link rel="stylesheet" href="/css/style.css">
-  <style>
-    body { padding: 24px; max-width: 1200px; margin: 0 auto; }
-    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
-    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #222; }
-    th { color: #888; font-weight: 600; font-size: 0.8rem; text-transform: uppercase; }
-    th[data-field] { cursor: pointer; user-select: none; }
-    th[data-field]:hover { color: #ccc; }
-    tr:hover td { background: #111; }
-    .page { display: none; }
-    #loginPage { display: block; max-width: 360px; margin: 80px auto; text-align: center; }
-    #loginPage h2 { margin-bottom: 24px; }
-    input, button, select, textarea {
-      background: #1a1a1a;
-      border: 1px solid #333;
-      color: #e0e0e0;
-      padding: 8px 12px;
-      border-radius: 6px;
-      font-size: 0.9rem;
-    }
-    select, input[type="file"], input[type="checkbox"] {
-      cursor: pointer;
-    }
-    input[type="text"], input[type="url"], input[type="datetime-local"], input[type="password"] {
-      cursor: text;
-    }
-    input:focus { outline: none; border-color: #555; }
-    button {
-      background: #2563eb;
-      border: none;
-      cursor: pointer;
-      font-weight: 500;
-    }
-    button:hover { background: #1d4ed8; }
-    button.danger { background: #dc2626; }
-    button.danger:hover { background: #b91c1c; }
-    td.actions { white-space: nowrap; }
-    td.actions button { display: inline-block; margin: 0 2px; padding: 4px 10px; font-size: 0.8rem; }
-    .tabs { display: flex; gap: 0; margin-top: 20px; border-bottom: 1px solid #222; }
-    .tab { padding: 10px 20px; cursor: pointer; color: #888; border-bottom: 2px solid transparent; }
-    .tab:hover { color: #ccc; }
-    .tab.active { color: #fff; border-bottom-color: #2563eb; }
-    .tab-content { display: none; }
-    .tab-content.active { display: block; }
-    .admin-header { display: flex; justify-content: space-between; align-items: center; }
-    .admin-header .meta { color: #888; font-size: 0.85rem; }
-    #addBtn { padding: 8px 20px; }
-    #modalOverlay {
-      display: none;
-      position: fixed; inset: 0;
-      background: rgba(0,0,0,0.7);
-      z-index: 100;
-      justify-content: center;
-      align-items: center;
-    }
-    .modal {
-      background: #141414;
-      border-radius: 12px;
-      padding: 28px;
-      width: 90%;
-      max-width: 500px;
-    }
-    .modal h3 { margin-bottom: 20px; }
-    .modal label { display: block; margin-top: 12px; color: #aaa; font-size: 0.85rem; }
-    .modal label a { color: #3b82f6; text-decoration: underline; transition: color 0.2s; }
-    .modal label a:hover { color: #60a5fa; }
-    .modal input { width: 100%; margin-top: 4px; }
-    .modal .form-row { display: flex; gap: 12px; }
-    .modal .form-row > div { flex: 1; }
-    .modal .btn-row { margin-top: 20px; display: flex; gap: 8px; justify-content: flex-end; }
-    #uploadBtn { margin-top: 4px; }
-    .admin-link { margin-top: 24px; }
-    .admin-link a { color: #888; text-decoration: none; font-size: 0.85rem; }
-    .admin-link a:hover { color: #ccc; }
-    .settings-section { max-width: 500px; margin-top: 16px; }
-    .settings-section label { display: block; margin-top: 12px; color: #aaa; font-size: 0.85rem; }
-    .settings-section input { width: 100%; margin-top: 4px; }
-    .settings-section .status { margin: 12px 0; padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; }
-    .status.ok { background: #0d3a1a; color: #4ade80; }
-    .status.warn { background: #3a2a0d; color: #facc15; }
-    .settings-section .btn-row { margin-top: 16px; }
-  </style>
+  <link rel="stylesheet" href="/css/style.css?v=2">
+  <link rel="stylesheet" href="/css/admin.css?v=3">
+  <script src="/js/media.js?v=2" defer></script>
+  <script src="/js/admin.js?v=3" defer></script>
+  <script defer src="/js/vendor/alpine.min.js"></script>
 </head>
-<body>
-  <div id="loginPage" class="page">
+<body class="admin-body" x-data="adminApp()">
+  <div id="loginPage" class="login-page" x-show="page === 'login'" x-cloak>
     <h2>Admin Login</h2>
-    <form id="loginForm">
-      <input type="password" id="password" placeholder="Enter password" style="width:100%;margin-bottom:12px" required>
-      <button type="submit" style="width:100%">Login</button>
-    </form>
+
+    <template x-if="setupRequired">
+      <form @submit.prevent="setupAccount()">
+        <p class="hint">First run: create the admin account.</p>
+        <input type="text" x-model="auth.username" placeholder="Username" autocomplete="username" required>
+        <input type="password" x-model="auth.password" placeholder="Password (min 8 characters)" autocomplete="new-password" required>
+        <button class="btn primary" type="submit" :disabled="loggingIn" x-text="loggingIn ? 'Creating…' : 'Create Admin Account'"></button>
+        <p class="form-error" x-show="loginError" x-text="loginError"></p>
+      </form>
+    </template>
+
+    <template x-if="!setupRequired && auth.step === 'password'">
+      <form @submit.prevent="login()">
+        <input type="text" x-model="auth.username" placeholder="Username" autocomplete="username" required>
+        <input type="password" x-model="auth.password" placeholder="Password" autocomplete="current-password" required>
+        <button class="btn primary" type="submit" :disabled="loggingIn" x-text="loggingIn ? 'Logging in…' : 'Login'"></button>
+        <button class="btn ghost" type="button" @click="loginWithPasskey()" :disabled="loggingIn">Sign in with passkey</button>
+        <p class="form-error" x-show="loginError" x-text="loginError"></p>
+      </form>
+    </template>
+
+    <template x-if="!setupRequired && auth.step === '2fa'">
+      <form @submit.prevent="verify2fa()">
+        <p class="hint">Enter the 6-digit code from your authenticator app, or a recovery code.</p>
+        <input type="text" x-model="auth.code" placeholder="Authentication code or recovery code" autocomplete="one-time-code" required>
+        <button class="btn primary" type="submit" :disabled="loggingIn" x-text="loggingIn ? 'Verifying…' : 'Verify'"></button>
+        <button class="btn ghost" type="button" @click="auth.step = 'password'; auth.code = ''; loginError = ''">Back</button>
+        <p class="form-error" x-show="loginError" x-text="loginError"></p>
+      </form>
+    </template>
+
+    <a class="back-link" href="/">← Back to Gallery</a>
   </div>
 
-  <div id="adminPage" class="page">
+  <div id="adminPage" x-show="page === 'admin'" x-cloak>
     <div class="admin-header">
       <div>
         <h2>Penta Admin</h2>
-        <div class="meta" id="adminStats"></div>
+        <div class="meta" x-text="`${currentUser?.username || ''} · Total: ${pentas.length} · Public: ${publicCount} · Private: ${pentas.length - publicCount}`"></div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center">
-        <button id="logoutBtn" style="background:#333">Logout</button>
+      <div class="header-actions">
+        <a class="btn ghost" href="/">View Gallery</a>
+        <button class="btn ghost" type="button" @click="logout()">Logout</button>
       </div>
     </div>
 
     <div class="tabs">
-      <div class="tab active" data-tab="pentas">Pentas</div>
-      <div class="tab" data-tab="settings">Settings</div>
+      <button class="tab" type="button" :class="{ active: tab === 'pentas' }" @click="tab = 'pentas'">Pentas</button>
+      <button class="tab" type="button" :class="{ active: tab === 'users' }" @click="tab = 'users'; loadUsers()">Users</button>
+      <button class="tab" type="button" :class="{ active: tab === 'settings' }" @click="tab = 'settings'; loadSettings()">Settings</button>
+      <button class="tab" type="button" :class="{ active: tab === 'account' }" @click="tab = 'account'; loadAccount()">Account</button>
     </div>
 
-    <div id="tabPentas" class="tab-content active">
-      <div style="margin: 12px 0">
-        <button id="addBtn">+ Add Penta</button>
+    <section x-show="tab === 'pentas'">
+      <div class="toolbar">
+        <button class="btn primary" type="button" @click="openModal()">+ Add Penta</button>
+        <input class="search" type="search" x-model="search" placeholder="Search champion / title / map…">
       </div>
-      <table>
-        <thead>
-          <tr><th data-field="id" onclick="sortBy('id')">ID ▼</th><th>Image</th><th data-field="name" onclick="sortBy('name')">Champion</th><th data-field="title" onclick="sortBy('title')">Title</th><th data-field="map" onclick="sortBy('map')">Map</th><th data-field="date" onclick="sortBy('date')">Date</th><th>Actions</th></tr>
-        </thead>
-        <tbody id="tableBody"></tbody>
-      </table>
-    </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="sortable" @click="sortBy('id')">ID <span x-text="sortArrow('id')"></span></th>
+              <th>Image</th>
+              <th class="sortable" @click="sortBy('name')">Champion <span x-text="sortArrow('name')"></span></th>
+              <th class="sortable" @click="sortBy('title')">Title <span x-text="sortArrow('title')"></span></th>
+              <th class="sortable" @click="sortBy('map')">Map <span x-text="sortArrow('map')"></span></th>
+              <th class="sortable" @click="sortBy('date')">Date <span x-text="sortArrow('date')"></span></th>
+              <th>Visibility</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="p in filteredPentas" :key="p.id">
+              <tr>
+                <td x-text="p.id"></td>
+                <td><img class="thumb" :src="tableThumb(p)" alt="" width="60" height="34" loading="lazy" @error="$el.style.visibility='hidden'"></td>
+                <td x-text="p.name"></td>
+                <td x-text="p.title || '-'"></td>
+                <td x-text="p.map || '-'"></td>
+                <td x-text="(p.date || '').slice(0, 10)"></td>
+                <td>
+                  <button class="badge" type="button" :class="isPublic(p) ? 'badge-public' : 'badge-private'" @click="togglePublic(p)" :title="isPublic(p) ? 'Click to make private' : 'Click to make public'" x-text="isPublic(p) ? 'Public' : 'Private'"></button>
+                </td>
+                <td class="actions">
+                  <button class="btn small" type="button" @click="openModal(p)">Edit</button>
+                  <button class="btn small danger" type="button" @click="deletePenta(p)">Del</button>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="filteredPentas.length === 0" x-cloak>
+              <td colspan="8" class="empty-cell" x-text="loading ? 'Loading…' : 'No pentas yet'"></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
-    <div id="tabSettings" class="tab-content">
-      <h3 style="margin-top:16px">COS Configuration</h3>
+    <section x-show="tab === 'users'">
       <div class="settings-section">
-        <div class="status" id="cosStatus">Checking...</div>
-        <label>Secret ID</label>
-        <input type="text" id="cosSecretId" placeholder="AKIDxxxxxxxx">
-        <label>Secret Key</label>
-        <input type="password" id="cosSecretKey" placeholder="xxxxxxxx">
-        <label>Bucket</label>
-        <input type="text" id="cosBucket" placeholder="my-bucket">
-        <label>Region</label>
-        <input type="text" id="cosRegion" placeholder="ap-guangzhou">
-        <label>Path Prefix (optional)</label>
-        <input type="text" id="cosPathPrefix" placeholder="penta/images">
-        <label>CDN Domain (optional)</label>
-        <input type="text" id="cosCdnDomain" placeholder="cdn.example.com">
-        <div class="btn-row">
-          <button id="saveCosBtn">Save COS Config</button>
-          <button id="testCosBtn" style="background:#555">Test Connection</button>
-        </div>
-      <h3 style="margin-top:32px">Cloudflare Turnstile Configuration</h3>
+        <h3>Add User</h3>
+        <label>Username</label>
+        <input type="text" x-model="newUser.username" placeholder="e.g. editor" autocomplete="off">
+        <label>Password</label>
+        <input type="password" x-model="newUser.password" placeholder="Min 8 characters" autocomplete="new-password">
+        <div class="btn-row"><button class="btn primary" type="button" @click="createUser()" :disabled="userBusy" x-text="userBusy ? 'Adding…' : 'Add User'"></button></div>
+        <p class="form-error" x-show="userError" x-text="userError"></p>
+      </div>
+
+      <div class="table-wrap" style="margin-top: 24px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Username</th>
+              <th>Role</th>
+              <th>2FA</th>
+              <th>Passkeys</th>
+              <th>Created</th>
+              <th>Last Login</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="u in users" :key="u.id">
+              <tr>
+                <td x-text="u.username"></td>
+                <td x-text="u.role"></td>
+                <td x-text="u.totpEnabled ? 'Enabled' : 'Off'"></td>
+                <td x-text="u.passkeyCount"></td>
+                <td x-text="(u.createdAt || '').slice(0, 10)"></td>
+                <td x-text="u.lastLoginAt ? (u.lastLoginAt || '').slice(0, 16).replace('T', ' ') : '-'"></td>
+                <td class="actions">
+                  <button class="btn small" type="button" @click="resetUserPassword(u)">Reset Password</button>
+                  <button class="btn small danger" type="button" @click="deleteUser(u)" :disabled="u.id === currentUser?.id">Delete</button>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="users.length === 0" x-cloak>
+              <td colspan="7" class="empty-cell">No users loaded</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section x-show="tab === 'settings'">
       <div class="settings-section">
-        <div class="status" id="turnstileStatus">Checking...</div>
-        <div style="display:flex; align-items:center; gap:8px; margin-top:12px; margin-bottom:12px;">
-          <input type="checkbox" id="turnstileEnabled" style="width:auto; margin-top:0;">
-          <label for="turnstileEnabled" style="margin-top:0; cursor:pointer; user-select:none;">Enable Turnstile Verification</label>
-        </div>
+        <h3>Cloudflare Turnstile</h3>
+        <div class="status" :class="turnstile.configured ? 'ok' : 'warn'" x-text="turnstile.configured ? (turnstile.enabled ? 'Turnstile enabled' : 'Turnstile disabled') : 'Turnstile not configured (defaults to environment settings)'"></div>
+        <label class="check"><input type="checkbox" x-model="turnstile.enabled"> Enable Turnstile verification</label>
         <label>Site Key</label>
-        <input type="text" id="turnstileSiteKey" placeholder="e.g. 0x4AAAAAAATurnstileSiteKey...">
-        <div class="btn-row">
-          <button id="saveTurnstileBtn">Save Turnstile Config</button>
-        </div>
+        <input type="text" x-model="turnstile.siteKey" placeholder="0x4AAAAAAATurnstileSiteKey...">
+        <div class="btn-row"><button class="btn primary" type="button" @click="saveTurnstile()">Save Turnstile Config</button></div>
       </div>
 
-      <h3 style="margin-top:32px">Change Password</h3>
       <div class="settings-section">
-        <label>Current Password</label>
-        <input type="password" id="currentPassword" placeholder="Enter current password">
-        <label>New Password</label>
-        <input type="password" id="newPassword" placeholder="Enter new password (min 4 chars)">
-        <div class="btn-row">
-          <button id="changePasswordBtn">Change Password</button>
-        </div>
-        <div style="margin-top:12px;color:#666;font-size:0.8rem">
-          If <code>ADMIN_PASSWORD</code> environment variable is set in EdgeOne console,
-          it takes priority and changes here only take effect if the env var is removed.
-        </div>
+        <h3>Image Storage</h3>
+        <p class="hint">New uploads are stored in EdgeOne Blob and served from <code>/img/…</code>. Existing screenshots keep their <code>images.eallion.com</code> URLs. Private records are hidden from the public gallery and API; Blob images of private records require admin authentication.</p>
       </div>
-    </div>
+    </section>
 
-    <div class="admin-link">
-      <a href="/">← Back to Gallery</a>
-    </div>
+    <section x-show="tab === 'account'">
+      <div class="settings-section">
+        <h3>Account</h3>
+        <p class="hint">Signed in as <strong x-text="currentUser?.username"></strong>.</p>
+      </div>
+
+      <div class="settings-section">
+        <h3>Change Password</h3>
+        <label>Current Password</label>
+        <input type="password" x-model="passwords.current" autocomplete="current-password">
+        <label>New Password</label>
+        <input type="password" x-model="passwords.next" placeholder="Min 8 characters" autocomplete="new-password">
+        <div class="btn-row"><button class="btn primary" type="button" @click="changePassword()">Change Password</button></div>
+        <p class="hint">If <code>ADMIN_PASSWORD</code> is set in the EdgeOne console, it takes priority for the <code>admin</code> account.</p>
+      </div>
+
+      <div class="settings-section">
+        <h3>Two-Factor Authentication (TOTP)</h3>
+        <div class="status" :class="account.totpEnabled ? 'ok' : 'warn'" x-text="account.totpEnabled ? '2FA enabled' : '2FA disabled'"></div>
+
+        <template x-if="!account.totpEnabled && !totpSetup">
+          <div class="btn-row"><button class="btn primary" type="button" @click="startTotpSetup()" :disabled="accountBusy">Set up 2FA</button></div>
+        </template>
+
+        <template x-if="totpSetup">
+          <div class="totp-setup">
+            <p class="hint">Scan this QR code with your authenticator app, or enter the secret manually.</p>
+            <img class="qr" :src="totpSetup.qrDataUrl" alt="2FA QR code" width="240" height="240">
+            <label>Secret</label>
+            <input type="text" :value="totpSetup.secret" readonly @focus="$event.target.select()">
+            <label>Verification code</label>
+            <input type="text" x-model="totpSetup.code" placeholder="6-digit code" inputmode="numeric" autocomplete="one-time-code">
+            <div class="btn-row">
+              <button class="btn ghost" type="button" @click="totpSetup = null">Cancel</button>
+              <button class="btn primary" type="button" @click="enableTotp()" :disabled="accountBusy">Enable 2FA</button>
+            </div>
+          </div>
+        </template>
+
+        <template x-if="recoveryCodes.length > 0">
+          <div class="recovery-box">
+            <h4>Recovery codes</h4>
+            <p class="hint">Save these codes now. Each code can be used once if you lose access to your authenticator.</p>
+            <pre class="recovery-codes" x-text="recoveryCodes.join('\n')"></pre>
+            <div class="btn-row"><button class="btn" type="button" @click="copyRecoveryCodes()">Copy codes</button></div>
+          </div>
+        </template>
+
+        <template x-if="account.totpEnabled">
+          <div>
+            <label>Current password to disable 2FA</label>
+            <input type="password" x-model="totpDisablePassword" autocomplete="current-password">
+            <div class="btn-row"><button class="btn danger" type="button" @click="disableTotp()" :disabled="accountBusy">Disable 2FA</button></div>
+          </div>
+        </template>
+
+        <p class="form-error" x-show="accountError" x-text="accountError"></p>
+      </div>
+
+      <div class="settings-section">
+        <h3>Passkeys</h3>
+        <p class="hint">Passkeys let you sign in with your device biometrics or security key. Passkey sign-in is treated as multi-factor authentication.</p>
+        <template x-if="!passkeySupported">
+          <p class="hint">This browser does not support passkeys.</p>
+        </template>
+        <template x-if="passkeySupported">
+          <div class="btn-row"><button class="btn primary" type="button" @click="addPasskey()" :disabled="accountBusy">Add Passkey</button></div>
+        </template>
+        <ul class="passkey-list">
+          <template x-for="p in passkeys" :key="p.id">
+            <li>
+              <span>
+                <strong x-text="p.name"></strong>
+                <span class="hint-inline" x-text="`created ${(p.createdAt || '').slice(0, 10)}${p.lastUsedAt ? ' · last used ' + (p.lastUsedAt || '').slice(0, 10) : ''}`"></span>
+              </span>
+              <button class="btn small danger" type="button" @click="deletePasskey(p)">Delete</button>
+            </li>
+          </template>
+        </ul>
+        <p class="form-error" x-show="passkeyError" x-text="passkeyError"></p>
+      </div>
+    </section>
   </div>
 
-  <div id="modalOverlay">
-    <div class="modal">
-      <h3 id="modalTitle">Add Penta</h3>
-      <form id="pentaForm">
-          <div class="form-row">
-            <div>
-              <label><a href="https://101.qq.com/#/hero" target="_blank">Hero ID</a> <span style="color:#666;font-size:0.8rem">填写自动填充其他项</span></label>
-              <input type="text" id="heroId" placeholder="e.g. 64">
-            </div>
+  <div class="modal-overlay" x-show="modalOpen" x-cloak @click.self="closeModal()">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <h3 id="modalTitle" x-text="editingId ? 'Edit Penta' : 'Add Penta'"></h3>
+      <form @submit.prevent="savePenta()">
+        <div class="form-row">
+          <div>
+            <label><a href="https://101.qq.com/#/hero" target="_blank" rel="noopener">Hero ID</a> <span class="hint-inline">填写自动填充其他项</span></label>
+            <input type="text" x-model="form.heroId" @blur="autoFillChampion()" @keydown.enter.prevent="autoFillChampion()" placeholder="e.g. 64">
+          </div>
           <div>
             <label>Date</label>
-            <input type="datetime-local" id="pentaDate">
+            <input type="datetime-local" x-model="form.date">
           </div>
         </div>
         <label>Champion (English) *</label>
-        <input type="text" id="championName" placeholder="e.g. LeeSin" required>
+        <input type="text" x-model="form.champion" placeholder="e.g. LeeSin" required>
         <div class="form-row">
-          <div>
-            <label>Champion (Chinese)</label>
-            <input type="text" id="championZh" placeholder="e.g. 李青">
-          </div>
-          <div>
-            <label>Title</label>
-            <input type="text" id="championTitle" placeholder="e.g. 盲僧">
-          </div>
+          <div><label>Champion (Chinese)</label><input type="text" x-model="form.name" placeholder="e.g. 李青"></div>
+          <div><label>Title</label><input type="text" x-model="form.title" placeholder="e.g. 盲僧"></div>
         </div>
         <label>Map</label>
-        <select id="pentaMap" style="width:100%;margin-top:4px">
+        <select x-model="form.map">
           <option value="">—</option>
           <option value="召唤师峡谷">召唤师峡谷</option>
           <option value="嚎哭深渊">嚎哭深渊</option>
@@ -216,20 +290,24 @@
           <option value="扭曲丛林">扭曲丛林</option>
         </select>
         <label>Image URL *</label>
-        <input type="url" id="imageUrl" placeholder="COS URL" required>
-        <div style="color:#eab308;font-size:0.8rem;margin-top:12px;margin-bottom:4px">⚠️ 请先填写 Champion (English) 信息，再选择图片上传。</div>
-        <label>Or upload new image</label>
-        <input type="file" id="imageFile" accept="image/*">
-        <button type="button" id="uploadBtn" style="width:100%">Upload to COS</button>
+        <input type="url" x-model="form.imageUrl" placeholder="https://images.eallion.com/… or upload below" required>
+        <div class="upload-row">
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" @change="onFileChange($event)">
+          <button class="btn" type="button" @click="uploadFile()" :disabled="!file || uploading" x-text="uploading ? 'Uploading…' : (uploaded ? 'Uploaded ✓' : 'Upload')"></button>
+        </div>
+        <p class="form-error" x-show="uploadError" x-text="uploadError"></p>
+        <div class="preview" x-show="form.imageUrl">
+          <img :src="formPreview" alt="Preview" @load="$el.style.display='block'" @error="$el.style.display='none'">
+        </div>
+        <label class="check"><input type="checkbox" x-model="form.public"> Public (visible in gallery and public API)</label>
         <div class="btn-row">
-          <button type="button" id="cancelBtn" style="background:#333">Cancel</button>
-          <button type="submit">Save</button>
+          <button class="btn ghost" type="button" @click="closeModal()">Cancel</button>
+          <button class="btn primary" type="submit" :disabled="saving" x-text="saving ? 'Saving…' : 'Save'"></button>
         </div>
       </form>
     </div>
   </div>
 
-  <script src="/js/cos-upload.js"></script>
-  <script src="/js/admin.js"></script>
+  <div class="toast" x-show="toast.show" x-cloak x-transition :class="toast.type" x-text="toast.message"></div>
 </body>
 </html>

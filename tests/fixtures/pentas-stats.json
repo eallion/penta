@@ -1,0 +1,211 @@
+{
+  "status": 200,
+  "body": {
+    "total": 133,
+    "byChampion": {
+      "LeeSin": 10,
+      "Varus": 3,
+      "Draven": 6,
+      "MissFortune": 5,
+      "Smolder": 1,
+      "Ezreal": 4,
+      "Lucian": 6,
+      "Samira": 14,
+      "Yone": 1,
+      "MasterYi": 5,
+      "Jhin": 2,
+      "Zeri": 3,
+      "Akshan": 2,
+      "Kaisa": 3,
+      "Vayne": 5,
+      "Sivir": 3,
+      "Talon": 2,
+      "Kalista": 1,
+      "Jinx": 2,
+      "Camille": 1,
+      "Khazix": 5,
+      "Tristana": 5,
+      "Gangplank": 1,
+      "Malphite": 1,
+      "Graves": 4,
+      "AurelionSol": 1,
+      "JarvanIV": 1,
+      "Akali": 2,
+      "Viktor": 1,
+      "Tryndamere": 1,
+      "Yasuo": 1,
+      "Kassadin": 2,
+      "Caitlyn": 1,
+      "Corki": 4,
+      "Qiyana": 3,
+      "Rumble": 1,
+      "Azir": 1,
+      "Kled": 1,
+      "Zed": 1,
+      "Hecarim": 1,
+      "Leblanc": 1,
+      "Xayah": 1,
+      "Malzahar": 1,
+      "KogMaw": 1,
+      "Jax": 1,
+      "Shaco": 1,
+      "Katarina": 1,
+      "Miss Fortune": 2,
+      "Anivia": 1,
+      "Pantheon": 1,
+      "DrMundo": 2,
+      "Poppy": 1,
+      "Sejuani": 1,
+      "Swain": 1
+    },
+    "byYear": {
+      "2013": 2,
+      "2015": 1,
+      "2016": 1,
+      "2017": 4,
+      "2018": 8,
+      "2019": 7,
+      "2020": 9,
+      "2021": 2,
+      "2022": 11,
+      "2023": 25,
+      "2024": 32,
+      "2025": 14,
+      "2026": 17
+    },
+    "byMap": {
+      "莲华栈桥": 9,
+      "嚎哭深渊": 98,
+      "召唤师峡谷": 11,
+      "屠夫之桥": 15
+    },
+    "years": [
+      {
+        "year": "2011",
+        "count": 0
+      },
+      {
+        "year": "2012",
+        "count": 0
+      },
+      {
+        "year": "2013",
+        "count": 2
+      },
+      {
+        "year": "2014",
+        "count": 0
+      },
+      {
+        "year": "2015",
+        "count": 1
+      },
+      {
+        "year": "2016",
+        "count": 1
+      },
+      {
+        "year": "2017",
+        "count": 4
+      },
+      {
+        "year": "2018",
+        "count": 8
+      },
+      {
+        "year": "2019",
+        "count": 7
+      },
+      {
+        "year": "2020",
+        "count": 9
+      },
+      {
+        "year": "2021",
+        "count": 2
+      },
+      {
+        "year": "2022",
+        "count": 11
+      },
+      {
+        "year": "2023",
+        "count": 25
+      },
+      {
+        "year": "2024",
+        "count": 32
+      },
+      {
+        "year": "2025",
+        "count": 14
+      },
+      {
+        "year": "2026",
+        "count": 17
+      }
+    ],
+    "champions": [
+      "Akali",
+      "Akshan",
+      "Anivia",
+      "AurelionSol",
+      "Azir",
+      "Caitlyn",
+      "Camille",
+      "Corki",
+      "DrMundo",
+      "Draven",
+      "Ezreal",
+      "Gangplank",
+      "Graves",
+      "Hecarim",
+      "JarvanIV",
+      "Jax",
+      "Jhin",
+      "Jinx",
+      "Kaisa",
+      "Kalista",
+      "Kassadin",
+      "Katarina",
+      "Khazix",
+      "Kled",
+      "KogMaw",
+      "Leblanc",
+      "LeeSin",
+      "Lucian",
+      "Malphite",
+      "Malzahar",
+      "MasterYi",
+      "Miss Fortune",
+      "MissFortune",
+      "Pantheon",
+      "Poppy",
+      "Qiyana",
+      "Rumble",
+      "Samira",
+      "Sejuani",
+      "Shaco",
+      "Sivir",
+      "Smolder",
+      "Swain",
+      "Talon",
+      "Tristana",
+      "Tryndamere",
+      "Varus",
+      "Vayne",
+      "Viktor",
+      "Xayah",
+      "Yasuo",
+      "Yone",
+      "Zed",
+      "Zeri"
+    ],
+    "maps": [
+      "莲华栈桥",
+      "嚎哭深渊",
+      "召唤师峡谷",
+      "屠夫之桥"
+    ]
+  }
+}
