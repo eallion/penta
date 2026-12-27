@@ -384,6 +384,13 @@ td.actions .btn {
   margin-bottom: 18px;
 }
 
+.modal .dialog-message {
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.6;
+  margin: -6px 0 4px;
+}
+
 .modal label {
   display: block;
   margin-top: 12px;

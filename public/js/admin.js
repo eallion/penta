@@ -41,6 +41,8 @@ function adminApp() {
     userError: '',
     toast: { show: false, message: '', type: 'ok' },
     _toastTimer: null,
+    dialog: { open: false, type: 'confirm', title: '', message: '', label: '', value: '', placeholder: '', inputType: 'text', confirmLabel: 'Confirm', danger: false },
+    _dialogResolve: null,
 
     async init() {
       this.passkeySupported = await this.checkPasskeySupport();
@@ -486,7 +488,12 @@ function adminApp() {
     },
 
     async deletePenta(p) {
-      if (!confirm(`Delete #${p.id} ${p.name}?`)) return;
+      const confirmed = await this.openConfirm({
+        title: 'Delete penta',
+        message: `Delete #${p.id} ${p.name}? This cannot be undone.`,
+        confirmLabel: 'Delete',
+      });
+      if (!confirmed) return;
       try {
         await this.api(`/api/admin/pentas/${p.id}`, { method: 'DELETE' });
         this.pentas = this.pentas.filter((x) => x.id !== p.id);
@@ -622,11 +629,19 @@ function adminApp() {
         if (!mod.browserSupportsWebAuthn()) throw new Error('Passkeys are not supported in this browser');
         const options = await this.api('/api/admin/account/passkeys/options', { method: 'POST' });
         const { challengeId, ...optionsJSON } = options;
-        const name = prompt('Passkey name', 'My passkey') || 'Passkey';
+        const name = await this.openPrompt({
+          title: 'Add passkey',
+          message: 'Give this passkey a name so you can recognize it later.',
+          label: 'Passkey name',
+          value: 'My passkey',
+          placeholder: 'My passkey',
+          confirmLabel: 'Continue',
+        });
+        if (name === null) return;
         const registration = await mod.startRegistration({ optionsJSON });
         await this.api('/api/admin/account/passkeys/verify', {
           method: 'POST',
-          body: { challengeId, response: registration, name },
+          body: { challengeId, response: registration, name: name.trim() || 'Passkey' },
         });
         this.notify('Passkey added');
         await this.loadPasskeys();
@@ -638,7 +653,12 @@ function adminApp() {
     },
 
     async deletePasskey(p) {
-      if (!confirm(`Delete passkey "${p.name}"?`)) return;
+      const confirmed = await this.openConfirm({
+        title: 'Delete passkey',
+        message: `Delete passkey "${p.name}"?`,
+        confirmLabel: 'Delete',
+      });
+      if (!confirmed) return;
       this.passkeyError = '';
       try {
         await this.api(`/api/admin/account/passkeys/${p.id}`, { method: 'DELETE' });
@@ -679,7 +699,13 @@ function adminApp() {
     },
 
     async resetUserPassword(u) {
-      const password = prompt(`New password for ${u.username} (min 8 characters)`);
+      const password = await this.openPrompt({
+        title: 'Reset password',
+        message: `Set a new password for ${u.username}. Minimum 8 characters.`,
+        label: 'New password',
+        inputType: 'password',
+        confirmLabel: 'Reset password',
+      });
       if (!password) return;
       this.userError = '';
       try {
@@ -694,7 +720,12 @@ function adminApp() {
     },
 
     async deleteUser(u) {
-      if (!confirm(`Delete user ${u.username}?`)) return;
+      const confirmed = await this.openConfirm({
+        title: 'Delete user',
+        message: `Delete user ${u.username}? This cannot be undone.`,
+        confirmLabel: 'Delete',
+      });
+      if (!confirmed) return;
       this.userError = '';
       try {
         await this.api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
@@ -724,6 +755,38 @@ function adminApp() {
       } catch (e) {
         this.notify(e.message, 'error');
       }
+    },
+
+    openConfirm({ title, message = '', confirmLabel = 'Confirm', danger = true }) {
+      return new Promise((resolve) => {
+        this._dialogResolve = resolve;
+        this.dialog = { open: true, type: 'confirm', title, message, label: '', value: '', placeholder: '', inputType: 'text', confirmLabel, danger };
+      });
+    },
+
+    openPrompt({ title, message = '', label = '', value = '', placeholder = '', inputType = 'text', confirmLabel = 'Save' }) {
+      return new Promise((resolve) => {
+        this._dialogResolve = resolve;
+        this.dialog = { open: true, type: 'prompt', title, message, label, value, placeholder, inputType, confirmLabel, danger: false };
+      });
+    },
+
+    confirmDialog() {
+      if (!this.dialog.open) return;
+      const resolve = this._dialogResolve;
+      const value = this.dialog.type === 'prompt' ? this.dialog.value : true;
+      this._dialogResolve = null;
+      this.dialog.open = false;
+      resolve?.(value);
+    },
+
+    cancelDialog() {
+      if (!this.dialog.open) return;
+      const resolve = this._dialogResolve;
+      const value = this.dialog.type === 'prompt' ? null : false;
+      this._dialogResolve = null;
+      this.dialog.open = false;
+      resolve?.(value);
     },
 
     notify(message, type = 'ok') {

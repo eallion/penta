@@ -308,6 +308,32 @@
     </div>
   </div>
 
+  <div class="modal-overlay" x-show="dialog.open" x-cloak @click.self="cancelDialog()" @keydown.escape.window="cancelDialog()">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
+      <h3 id="dialogTitle" x-text="dialog.title"></h3>
+      <p class="dialog-message" x-show="dialog.message" x-text="dialog.message"></p>
+      <form @submit.prevent="confirmDialog()">
+        <template x-if="dialog.type === 'prompt'">
+          <div>
+            <label x-text="dialog.label || 'Value'"></label>
+            <input
+              x-ref="dialogInput"
+              x-model="dialog.value"
+              :type="dialog.inputType || 'text'"
+              :placeholder="dialog.placeholder || ''"
+              :autocomplete="dialog.inputType === 'password' ? 'new-password' : 'off'"
+              x-init="$nextTick(() => { $el.focus(); $el.select(); })"
+            >
+          </div>
+        </template>
+        <div class="btn-row">
+          <button class="btn ghost" type="button" @click="cancelDialog()">Cancel</button>
+          <button class="btn" :class="dialog.danger ? 'danger' : 'primary'" type="submit" x-text="dialog.confirmLabel || 'Confirm'"></button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="toast" x-show="toast.show" x-cloak x-transition :class="toast.type" x-text="toast.message"></div>
 </body>
 </html>
