@@ -2,9 +2,9 @@
   "name": "penta",
   "version": "2.0.0",
   "entry": ".",
-  "functions": {
-    "edge": {
-      "entry": "edge-functions"
+  "integrations": {
+    "postgres": {
+      "migrations": "db/migrations"
     }
   },
   "headers": [

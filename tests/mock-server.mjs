@@ -2,10 +2,11 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createApiApp } from '../edge-functions/_lib/app.js';
-import { createImageApp } from '../edge-functions/_lib/images.js';
-import { sha256Hex } from '../edge-functions/_lib/auth.js';
-import { MemoryKV } from './mock-kv.mjs';
+import { createApiApp } from '../lib/app.js';
+import { handleImageRequest } from '../lib/images.js';
+import { sha256Hex } from '../lib/auth.js';
+import { toRow } from '../lib/data.js';
+import { MemoryDb } from './mock-pg.mjs';
 import { MemoryBlob } from './mock-blob.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -14,19 +15,18 @@ const fixturesDir = new URL('./fixtures/', import.meta.url);
 const fixture = (name) => JSON.parse(fs.readFileSync(new URL(`${name}.json`, fixturesDir), 'utf8'));
 const records = fixture('pentas-all-desc').body.data.slice().sort((a, b) => a.id - b.id);
 
-const kv = new MemoryKV({
-  'pentas:all': JSON.stringify(records),
-  'pentas:counter': '134',
-  'pentas:private': '[]',
-  'config:admin': JSON.stringify({ tokenValue: 'test-token', passwordHash: await sha256Hex('test') }),
-  'config:turnstile': JSON.stringify(
-    process.env.TURNSTILE_KEY
+const db = new MemoryDb({
+  pentas: records.map((record) => toRow(record, true)),
+  settings: {
+    admin: { tokenValue: 'test-token', passwordHash: await sha256Hex('test') },
+    turnstile: process.env.TURNSTILE_KEY
       ? { enabled: true, siteKey: process.env.TURNSTILE_KEY }
-      : { enabled: false, siteKey: '' }
-  ),
-  'lol:champions': JSON.stringify({
-    64: { id: 'LeeSin', name: 'Lee Sin', nameZh: '盲僧', title: 'the Blind Monk', titleZh: '李青' },
-  }),
+      : { enabled: false, siteKey: '' },
+    champions: {
+      64: { id: 'LeeSin', name: 'Lee Sin', nameZh: '盲僧', title: 'the Blind Monk', titleZh: '李青' },
+    },
+  },
+  sequence: 134,
 });
 
 const blob = new MemoryBlob();
@@ -36,8 +36,7 @@ blob.createUploadUrl = async (key, options = {}) => ({
   expiresAt: Math.floor(Date.now() / 1000) + (options.expireSeconds || 3600),
 });
 
-const api = createApiApp({ kv, blob });
-const images = createImageApp({ kv, blob });
+const api = createApiApp({ db, blob });
 const execCtx = { waitUntil: (p) => p?.catch?.(() => {}) };
 
 const MIME = {
@@ -79,8 +78,9 @@ const server = http.createServer(async (req, res) => {
       body = Buffer.concat(chunks);
     }
     const request = new Request(url.href, { method: req.method, headers, body });
-    const target = url.pathname.startsWith('/img/') ? images : api;
-    const response = await target.fetch(request, {}, execCtx);
+    const response = url.pathname.startsWith('/img/')
+      ? await handleImageRequest(request, {}, { db, blob })
+      : await api.fetch(request, {}, execCtx);
     const outHeaders = {};
     response.headers.forEach((v, k) => {
       outHeaders[k] = v;

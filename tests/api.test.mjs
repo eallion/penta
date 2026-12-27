@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { createApiApp } from '../edge-functions/_lib/app.js';
-import { createImageApp } from '../edge-functions/_lib/images.js';
-import { sha256Hex } from '../edge-functions/_lib/auth.js';
-import { MemoryKV } from './mock-kv.mjs';
+import { createApiApp } from '../lib/app.js';
+import { handleImageRequest } from '../lib/images.js';
+import { sha256Hex } from '../lib/auth.js';
+import { toRow, getPrivateIds } from '../lib/data.js';
+import { getAdminConfig, setSetting } from '../lib/settings.js';
+import { MemoryDb } from './mock-pg.mjs';
 import { MemoryBlob } from './mock-blob.mjs';
 
 const fixturesDir = new URL('./fixtures/', import.meta.url);
@@ -13,23 +15,29 @@ const allRecords = fixture('pentas-all-desc').body.data.slice().sort((a, b) => a
 const TOKEN = 'test-admin-token';
 
 async function setup(overrides = {}) {
-  const kv = new MemoryKV({
-    'pentas:all': JSON.stringify(allRecords),
-    'pentas:counter': '134',
-    'config:admin': JSON.stringify({ tokenValue: TOKEN, passwordHash: await sha256Hex('secret') }),
-    'config:turnstile': JSON.stringify({ enabled: false, siteKey: 'kv-site-key' }),
-    'lol:champions': JSON.stringify({
-      64: { id: 'LeeSin', name: 'Lee Sin', nameZh: '盲僧', title: 'the Blind Monk', titleZh: '李青' },
-    }),
-    ...overrides.kv,
+  const privateIds = new Set(overrides.privateIds || []);
+  const pentas = allRecords.map((record) => toRow(record, !privateIds.has(record.id)));
+  const db = new MemoryDb({
+    pentas,
+    settings: {
+      admin: { tokenValue: TOKEN, passwordHash: await sha256Hex('secret') },
+      turnstile: { enabled: false, siteKey: 'kv-site-key' },
+      champions: {
+        64: { id: 'LeeSin', name: 'Lee Sin', nameZh: '盲僧', title: 'the Blind Monk', titleZh: '李青' },
+      },
+      ...overrides.settings,
+    },
+    sequence: 134,
   });
   const blob = new MemoryBlob();
-  const app = createApiApp({ kv, blob });
-  const images = createImageApp({ kv, blob });
+  const app = createApiApp({ db, blob });
   const call = (path, init = {}) => app.request(`http://localhost${path}`, init);
-  const callImage = (path, init = {}) => images.request(`http://localhost${path}`, init);
+  const callImage = (path, init = {}) => {
+    const request = new Request(`http://localhost${path}`, init);
+    return handleImageRequest(request, {}, { db, blob });
+  };
   const auth = { Authorization: `Bearer ${TOKEN}` };
-  return { kv, blob, app, images, call, callImage, auth };
+  return { db, blob, app, call, callImage, auth };
 }
 
 test('public API responses match the live production fixtures', async () => {
@@ -86,7 +94,7 @@ test('public endpoints send cache headers, ETag and CORS', async () => {
 });
 
 test('private records are hidden from every public endpoint', async () => {
-  const { call, auth, kv } = await setup({ kv: { 'pentas:private': JSON.stringify([134, 70]) } });
+  const { call, auth, db } = await setup({ privateIds: [134, 70] });
 
   const list = await (await call('/api/pentas?limit=1000')).json();
   assert.equal(list.pagination.total, 131);
@@ -109,7 +117,7 @@ test('private records are hidden from every public endpoint', async () => {
   assert.equal(adminList.length, 133);
   const visibility = await (await call('/api/admin/visibility', { headers: auth })).json();
   assert.deepEqual(visibility.privateIds.sort((a, b) => a - b), [70, 134]);
-  assert.equal(kv.map.get('pentas:private'), JSON.stringify([134, 70]));
+  assert.deepEqual(await getPrivateIds(db), [70, 134]);
 });
 
 test('admin auth: login, token verification and env password override', async () => {
@@ -136,7 +144,7 @@ test('admin auth: login, token verification and env password override', async ()
   assert.deepEqual(await login.json(), { token: TOKEN });
 
   const envApp = createApiApp({
-    kv: new MemoryKV({ 'pentas:all': '[]', 'pentas:counter': '0' }),
+    db: new MemoryDb({ pentas: [] }),
     blob: new MemoryBlob(),
   });
   const envLogin = await envApp.request('http://localhost/api/admin/login', {
@@ -156,7 +164,7 @@ test('admin auth: login, token verification and env password override', async ()
 });
 
 test('admin CRUD keeps the existing record shape and handles visibility', async () => {
-  const { call, auth, kv } = await setup();
+  const { call, auth, db } = await setup();
 
   const missing = await call('/api/admin/pentas', {
     method: 'POST',
@@ -184,7 +192,7 @@ test('admin CRUD keeps the existing record shape and handles visibility', async 
   const record = await created.json();
   assert.deepEqual(Object.keys(record), ['id', 'heroId', 'name', 'champion', 'title', 'map', 'date', 'imageUrl']);
   assert.equal(record.id, 135);
-  assert.equal(kv.map.get('pentas:counter'), '135');
+  assert.equal(db.sequence, 135);
 
   const privateCreated = await call('/api/admin/pentas', {
     method: 'POST',
@@ -195,7 +203,7 @@ test('admin CRUD keeps the existing record shape and handles visibility', async 
   const privateRecord = await privateCreated.json();
   assert.equal(privateRecord.id, 136);
   assert.equal(privateRecord.name, 'Yasuo');
-  assert.deepEqual(JSON.parse(kv.map.get('pentas:private')), [136]);
+  assert.deepEqual(await getPrivateIds(db), [136]);
   assert.equal((await call('/api/pentas/136')).status, 404);
 
   const updated = await call('/api/admin/pentas/135', {
@@ -208,7 +216,7 @@ test('admin CRUD keeps the existing record shape and handles visibility', async 
   assert.equal(updatedRecord.title, '九尾妖狐');
   assert.equal(updatedRecord.public, undefined);
   assert.equal((await call('/api/pentas/135')).status, 404);
-  assert.deepEqual(JSON.parse(kv.map.get('pentas:private')).sort((a, b) => a - b), [135, 136]);
+  assert.deepEqual(await getPrivateIds(db), [135, 136]);
 
   const republished = await call('/api/admin/pentas/135', {
     method: 'PUT',
@@ -217,13 +225,13 @@ test('admin CRUD keeps the existing record shape and handles visibility', async 
   });
   assert.equal(republished.status, 200);
   assert.equal((await call('/api/pentas/135')).status, 200);
-  assert.deepEqual(JSON.parse(kv.map.get('pentas:private')), [136]);
+  assert.deepEqual(await getPrivateIds(db), [136]);
 
   const deleted = await call('/api/admin/pentas/136', { method: 'DELETE', headers: auth });
   assert.equal(deleted.status, 200);
   assert.deepEqual(await deleted.json(), { success: true });
   assert.equal((await call('/api/admin/pentas/136', { method: 'DELETE', headers: auth })).status, 404);
-  assert.deepEqual(JSON.parse(kv.map.get('pentas:private')), []);
+  assert.deepEqual(await getPrivateIds(db), []);
 });
 
 test('upload token, Blob image serving and private image access control', async () => {
@@ -300,7 +308,7 @@ test('upload token, Blob image serving and private image access control', async 
 });
 
 test('turnstile config and password change keep existing behavior', async () => {
-  const { call, auth, kv } = await setup();
+  const { call, auth, db } = await setup();
 
   const adminConfig = await (await call('/api/admin/config/turnstile', { headers: auth })).json();
   assert.deepEqual(adminConfig, { configured: true, config: { enabled: false, siteKey: 'kv-site-key' } });
@@ -335,7 +343,7 @@ test('turnstile config and password change keep existing behavior', async () => 
   });
   assert.equal(changed.status, 200);
   assert.deepEqual(await changed.json(), { ok: true });
-  assert.equal(JSON.parse(kv.map.get('config:admin')).passwordHash, await sha256Hex('newpass'));
+  assert.equal((await getAdminConfig(db)).passwordHash, await sha256Hex('newpass'));
 
   const oldLogin = await call('/api/admin/login', {
     method: 'POST',
@@ -352,16 +360,16 @@ test('turnstile config and password change keep existing behavior', async () => 
 });
 
 test('turnstile site key falls back to env when KV has no override', async () => {
-  const kv = new MemoryKV({ 'pentas:all': '[]' });
-  const app = createApiApp({ kv, blob: new MemoryBlob() });
+  const db = new MemoryDb({ pentas: [] });
+  const app = createApiApp({ db, blob: new MemoryBlob() });
   const res = await app.request('http://localhost/api/config/turnstile', {}, { TURNSTILE_SITE_KEY: 'env-key' });
   assert.deepEqual(await res.json(), { siteKey: 'env-key' });
 
-  await kv.put('config:turnstile', JSON.stringify({ enabled: true, siteKey: 'kv-key' }));
+  await setSetting(db, 'turnstile', { enabled: true, siteKey: 'kv-key' });
   const res2 = await app.request('http://localhost/api/config/turnstile', {}, { TURNSTILE_SITE_KEY: 'env-key' });
   assert.deepEqual(await res2.json(), { siteKey: 'kv-key' });
 
-  await kv.put('config:turnstile', JSON.stringify({ enabled: false, siteKey: 'kv-key' }));
+  await setSetting(db, 'turnstile', { enabled: false, siteKey: 'kv-key' });
   const res3 = await app.request('http://localhost/api/config/turnstile', {}, { TURNSTILE_SITE_KEY: 'env-key' });
   assert.deepEqual(await res3.json(), { siteKey: '' });
 });
